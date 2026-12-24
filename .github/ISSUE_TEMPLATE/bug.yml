@@ -1,0 +1,29 @@
+name: Bug report
+description: Something didn't work
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **Remove API keys, phone numbers and addresses first.** Never attach `config.json` or a `.session` file: a session file gives full access to your Telegram account.
+  - type: input
+    id: version
+    attributes:
+      label: Telegarr version
+      description: Output of `telegarr version`
+    validations: {required: true}
+  - type: input
+    id: apps
+    attributes:
+      label: Radarr / Sonarr versions
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: If a video was matched wrongly, include its exact file name.
+    validations: {required: true}
+  - type: textarea
+    id: log
+    attributes:
+      label: Output of `telegarr status`
+      render: text

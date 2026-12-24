@@ -1,0 +1,19 @@
+[Unit]
+Description=Telegarr - Telegram channel to Radarr and Sonarr
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+User=telegarr
+Group=telegarr
+UMask=0007
+Environment=PYTHONUNBUFFERED=1
+WorkingDirectory=/opt/telegarr
+ExecStart=/opt/telegarr/venv/bin/python -m telegarr run
+Restart=always
+RestartSec=30
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
