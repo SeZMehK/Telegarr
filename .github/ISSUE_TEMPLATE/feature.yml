@@ -1,0 +1,9 @@
+name: Idea or feedback
+description: Suggest a change
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like Telegarr to do, and why?
+    validations: {required: true}

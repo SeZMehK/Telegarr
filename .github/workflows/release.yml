@@ -1,0 +1,41 @@
+# Creates a tag + GitHub release for every version in VERSION that doesn't have one yet.
+# Runs on each push to main; also back-fills older versions that were never tagged.
+name: Tag releases
+
+on:
+  push:
+    branches: [main]
+    paths: [VERSION]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Tag every untagged version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # Oldest first: every commit on main that changed VERSION
+          for sha in $(git log --reverse --format=%H -- VERSION); do
+            ver=$(git show "$sha:VERSION" | tr -d '[:space:]')
+            tag="v$ver"
+            if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
+              continue
+            fi
+            # Release notes = that version's section of CHANGELOG.md at that commit
+            git show "$sha:CHANGELOG.md" 2>/dev/null \
+              | awk -v v="$ver" '$0 ~ "^## "v" " {f=1; next} /^## / {f=0} f' > notes.md || true
+            [ -s notes.md ] || echo "Telegarr $ver" > notes.md
+            echo "Creating $tag at $sha"
+            gh release create "$tag" --target "$sha" --title "Telegarr $ver" --notes-file notes.md
+            git fetch -q --tags
+          done
