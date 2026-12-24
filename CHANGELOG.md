@@ -2,6 +2,10 @@
 
 Version format: MAJOR.MINOR.PATCH. Every update gets a new number.
 
+## 0.1.1 — 2026-12-24
+- Proxmox script: use the Debian template that matches the host's processor. It could pick the ARM
+  one on an Intel or AMD host, and the container then failed to start
+
 ## 0.1.0 — 2026-12-24
 - First version: watches one private Telegram channel you own, downloads the videos you forward
   there, and imports them into Radarr (movies) or Sonarr (episodes)
