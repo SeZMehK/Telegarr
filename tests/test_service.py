@@ -3,6 +3,7 @@ import asyncio
 import json
 import os
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -203,11 +204,17 @@ def test_waits_for_storage(world):
     real.rename(away)
     real.mkdir()                                      # an unmounted share: folder there, but empty
 
-    def back():
+    def waiting():
+        return any("Waiting for the storage" in str(v) for v in list(world.tg.status.values()))
+
+    def back():                                       # only once Telegarr has said it is waiting
+        deadline = time.monotonic() + 10
+        while not waiting() and time.monotonic() < deadline:
+            time.sleep(0.01)
         assert not list(real.iterdir())               # nothing was written to the local disk
         real.rmdir()
         away.rename(real)
-    t = threading.Timer(0.3, back)
+    t = threading.Thread(target=back)
     t.start()
     forward(world, world.drop(), 11, "Known 2024.mkv")
     texts = next(v for v in world.tg.status.values() if v[0] == 11)
