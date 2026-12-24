@@ -50,7 +50,8 @@ Videos without a file name use the first line of their caption.
 
 - Radarr (v3 API) and/or Sonarr (v3 API), with the movies and shows already added
 - A folder that both Telegarr and Radarr/Sonarr can read and write
-- A **private channel** in Telegram, created by you, with no other admins. A group won't work.
+- A **private channel** in Telegram, created by you, with no other admins. Telegarr can make one for you.
+  A group won't work.
 - Your own `api_id` and `api_hash` from [my.telegram.org](https://my.telegram.org), under
   **API development tools**
 
@@ -67,11 +68,14 @@ This creates an unprivileged Debian 13 container (1 core, 512 MB RAM, 8 GB disk)
 are listed at the top of the script. If only a certain group can write to your share, set
 `SHARE_GID` to that group's ID as seen inside the container.
 
-Then run the setup with the ID it prints:
+Then set a password for the web UI, with the ID it prints:
 
 ```sh
-pct exec <ID> -- telegarr setup
+pct exec <ID> -- telegarr password
 ```
+
+Open the address it shows, and finish under **Settings**: **Telegram** (scan a QR code with your phone and
+pick a channel) and **Apps** (Radarr and Sonarr). To do it all in the terminal, run `telegarr setup` instead.
 
 ## Install on any Debian 12 or 13 machine
 
@@ -79,15 +83,15 @@ pct exec <ID> -- telegarr setup
 apt install git
 git clone https://github.com/SeZMehK/Telegarr.git /opt/telegarr/src
 bash /opt/telegarr/src/install.sh
-telegarr setup
+telegarr password        # or: telegarr setup
 ```
 
-Setup checks every answer as you go, then starts the service. Videos already in the channel before
+Videos already in the channel before
 the first start are ignored.
 
 ## Web UI
 
-Setup offers to turn it on. You can also do it later, or change the password, with:
+Turn it on, or change its password, with:
 
 ```sh
 telegarr password
@@ -130,8 +134,9 @@ Home Assistant says yes to any webhook ID, so a passed test only counts once you
 
 | Command | What it does |
 |---|---|
-| `telegarr setup` | Change settings or sign in again |
+| `telegarr setup` | Change settings or sign in again, without the web UI |
 | `telegarr password` | Turn on the web UI, or change its password |
+| `telegarr signin` | Enter your Two-Step Verification password during a QR sign-in |
 | `telegarr status` | Version, state and the last log lines |
 | `telegarr logs` | Follow the log |
 | `update` or `telegarr update` | Install the latest version |

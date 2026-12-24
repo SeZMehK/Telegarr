@@ -90,7 +90,7 @@ function open(id) {
   page = id; note = null; picker = null; shown = "";
   if (location.hash.slice(1) !== id) location.hash = id;
   drawNote(); draw(); window.scrollTo(0, 0);
-  if (id === "settings") tab === "connect" ? connect() : settings();
+  if (id === "settings") ({apps: settings, telegram, connect})[tab]();
   if (id === "system") system();
 }
 
@@ -103,17 +103,19 @@ function draw() {
   document.querySelector("h1").textContent = {attention: "Needs attention"}[page] || PAGES.find((p) => p[0] === page)[1];
   document.title = (state.attention.length ? `(${state.attention.length}) ` : "") + "Telegarr";
   document.getElementById("watch").replaceChildren(h("span", {class: state.connected ? "dot" : "dot off"}),
-    state.connected ? `Watching “${state.channel}”` : "Not connected to Telegram");
+    state.connected ? `Watching “${state.channel}”` : state.problem ? "Not signed in" : "Not connected to Telegram");
   if (!(page in views)) return;
   const now = JSON.stringify([page, filter, page === "history" ? state.history : state.attention,
-                              page === "activity" && [state.active, state.queue]]);
+                              page === "activity" && [state.active, state.queue, state.problem]]);
   if (now === shown) return;
   shown = now;
   views[page]();
 }
 
+let restarting = 0;     // until when not reaching Telegarr is expected
 async function refresh() {
-  try { state = await api("state"); } catch (e) { if (e.message !== "signed out") tell(e.message, true); return; }
+  try { state = await api("state"); }
+  catch (e) { if (e.message !== "signed out" && Date.now() > restarting) tell(e.message, true); return; }
   if (note && note.text.startsWith("Can't reach")) { note = null; drawNote(); }
   draw();
 }
@@ -126,6 +128,8 @@ function activity() {
   const a = state.active, n = state.attention.length;
   const cancel = (j) => () => act(() => api("cancel", {id: j.id}), "Cancelled. The message stays in your channel.");
   body(
+    state.problem && h("div", {class: "panel alert"}, h("div", {class: "row"}, h("span", {class: "warn"}, state.problem),
+      h("button", {class: "amber", type: "button", onclick: () => { tab = "telegram"; open("settings"); }}, "Set up Telegram"))),
     a && active(a, cancel(a)),
     h("h2", {}, a ? "Up next" : "Queue"),
     state.queue.length ? h("div", {class: "box"}, h("table", {},
@@ -299,8 +303,110 @@ function follows(box, ...parts) {
   box.addEventListener("change", set); set();
 }
 
-const tabs = () => h("div", {class: "tabs", role: "group", "aria-label": "Settings"}, [["apps", "Apps"], ["connect", "Connect"]].map(([id, label]) =>
+const tabs = () => h("div", {class: "tabs", role: "group", "aria-label": "Settings"}, [["apps", "Apps"], ["telegram", "Telegram"], ["connect", "Connect"]].map(([id, label]) =>
   h("button", {type: "button", "aria-pressed": String(tab === id), onclick: () => { tab = id; open("settings"); }}, label)));
+
+// ---------------- Telegram
+
+const post = async (work) => { try { await work(); } catch (e) { if (e.message !== "signed out") tell(e.message, true); return false; } return true; };
+
+function qr(rows) {
+  const n = rows.length, svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", `-4 -4 ${n + 8} ${n + 8}`); svg.setAttribute("role", "img");
+  svg.setAttribute("aria-label", "QR code to scan with Telegram"); svg.setAttribute("class", "qr");
+  const path = document.createElementNS(svg.namespaceURI, "path");
+  path.setAttribute("d", rows.map((r, y) => [...r].map((c, x) => c === "1" ? `M${x} ${y}h1v1h-1z` : "").join("")).join(""));
+  svg.append(path);
+  return svg;
+}
+
+function channels(list, save) {
+  let pick = list.length === 1 ? list[0].id : null;
+  const choices = h("div", {class: "list"}), go = h("button", {class: "main", type: "button"}, "Watch this channel");
+  const [name, nameL] = field("Or make a new private channel", "Telegarr", {maxlength: "100"});
+  const drawIt = () => {
+    choices.replaceChildren(...list.map((c) => h("button", {class: "choice", type: "button", "aria-pressed": String(pick === c.id),
+      onclick: () => { pick = c.id; drawIt(); }}, c.title)));
+    go.disabled = pick === null;
+  };
+  drawIt();
+  const send = (data) => async (e) => {
+    const b = e.currentTarget; b.disabled = true;
+    if (!await post(() => save(data()))) { b.disabled = false; return; }
+    restarting = Date.now() + 20000;
+    body(tabs(), h("section", {class: "panel"}, h("h2", {}, "Telegram"), h("p", {role: "status"}, "Saved. Telegarr is starting again…")));
+    setTimeout(async function back() {
+      await refresh();
+      if (state && state.connected && page === "settings" && tab === "telegram") { await telegram(); tell(`Watching “${state.channel}”.`); }
+      else if (Date.now() < restarting) setTimeout(back, 1500);
+      else if (page === "settings" && tab === "telegram") telegram();
+    }, 3000);
+  };
+  go.addEventListener("click", send(() => ({id: pick})));
+  return [list.length ? choices : h("p", {class: "soft"}, "This account has no private channel that you created yet."),
+    list.length > 0 && h("div", {class: "acts"}, go), nameL,
+    h("div", {class: "acts"}, h("button", {type: "button", onclick: send(() => ({create: name.value}))}, "Make it and watch it")),
+    h("p", {class: "soft"}, "A new channel starts fresh: older posts in it are ignored. Anything still queued or needing attention from another channel is cleared.")];
+}
+
+async function telegram() {
+  body(tabs(), h("p", {class: "soft"}, "Loading…"));
+  let s, drawn = "";
+  const mine = telegram.run = {};
+  const here = () => telegram.run === mine && page === "settings" && tab === "telegram" && state;
+  while (true) {
+    try { s = await api("telegram"); } catch (e) { if (here()) tell(e.message, true); return; }
+    if (!here()) return;
+    const now = JSON.stringify(s);
+    if (now !== drawn) { drawn = now; drawTelegram(s); }
+    if (s.stage !== "scan" && s.stage !== "password") return;
+    await new Promise((done) => setTimeout(done, 1500));
+    if (!here()) return;
+  }
+}
+
+function drawTelegram(s) {
+  const cancel = h("button", {type: "button", onclick: async () => { await post(() => api("telegram/cancel", {})); telegram(); }}, "Cancel");
+  const title = h("h2", {}, "Telegram");
+  if (s.stage === "scan") return body(tabs(), h("section", {class: "panel"}, title,
+    h("ol", {}, h("li", {}, "Open Telegram on your phone."), h("li", {}, "Go to Settings > Devices > Link Desktop Device."),
+      h("li", {}, "Scan this code.")), qr(s.qr),
+    h("p", {class: "soft"}, "The code changes every 25 seconds. Reading this on that phone? Open this page on another screen."),
+    h("div", {class: "acts"}, cancel)));
+  if (s.stage === "password") return body(tabs(), h("section", {class: "panel"}, title,
+    h("p", {}, "Scanned. Your account has a Two-Step Verification password. Enter it in the terminal, not here:"),
+    h("p", {}, h("code", {class: "command"}, "telegarr signin")),
+    h("p", {class: "soft"}, "This page goes on by itself when that's done."), h("div", {class: "acts"}, cancel)));
+  if (s.stage === "channel") return body(tabs(), h("section", {class: "panel"}, title,
+    h("p", {class: "good"}, `Signed in as ${s.name}.`), h("p", {}, "Which channel will you forward videos to?"),
+    channels(s.channels, (data) => api("telegram/finish", data)), h("div", {class: "acts"}, cancel)));
+
+  const [id, idL] = field("api_id", s.api_id, {inputmode: "numeric"});
+  const [hash, hashL] = field("api_hash", "", {type: "password", autocomplete: "new-password",
+    placeholder: s.has_hash ? "Saved. Type a new one to change it" : "32 letters and digits"});
+  const signIn = (label, main) => h("button", {class: main && "main", type: "button", onclick: async (e) => {
+    const b = e.currentTarget; b.disabled = true;
+    note = null; drawNote();
+    if (await post(() => api("telegram/start", {api_id: id.value, api_hash: hash.value}))) telegram(); else b.disabled = false;
+  }}, label);
+  const switcher = h("div", {class: "picker"}); switcher.hidden = true;
+  body(tabs(), s.error && h("p", {class: "note error"}, s.error),
+    s.signed_in && h("section", {class: "panel"}, title,
+      h("div", {class: "row"}, h("p", {}, `Signed in as ${s.account}, watching “${s.channel}”.`),
+        h("button", {type: "button", onclick: async (e) => {
+          const b = e.currentTarget; b.disabled = true;
+          await post(async () => {
+            const list = (await api("telegram/channels")).filter((c) => c.title !== s.channel);
+            switcher.replaceChildren(...channels(list, (data) => api("telegram/channel", data)).flat().filter(Boolean));
+            switcher.hidden = false;
+          });
+          b.disabled = switcher.hidden === false;
+        }}, "Change channel")), switcher),
+    h("section", {class: "panel"}, h("h2", {}, s.signed_in ? "Use another account" : "Sign in to Telegram"),
+      s.signed_in ? h("p", {class: "soft"}, "Your current sign-in keeps working until the new one is finished. Your saved API info works for any account.")
+        : h("p", {class: "soft"}, "Get your own api_id and api_hash at my.telegram.org, under API development tools. You only need to do this once."),
+      h("div", {class: "grid"}, idL, hashL), h("div", {class: "acts"}, signIn(s.signed_in ? "Sign in with a QR code" : "Show the QR code", !s.signed_in))));
+}
 
 async function connect() {
   body(tabs(), h("p", {class: "soft"}, "Loading…"));
@@ -362,11 +468,7 @@ async function settings() {
   const [free, freeL] = field("Free space to keep, in GB", s.min_free_gb, {type: "number", min: "0"});
   body(tabs(), section("Radarr", 7878), section("Sonarr", 8989),
     h("section", {class: "panel"}, h("h2", {}, "Downloads"), h("div", {class: "grid"}, freeL)),
-    h("section", {class: "panel"}, h("h2", {}, "Telegram"),
-      h("p", {}, `Watching “${s.channel}”.`),
-      h("p", {class: "soft"}, "To change the channel or account, run ", h("code", {}, "telegarr setup"),
-        " in the terminal. To change this page's password, run ", h("code", {}, "telegarr password"),
-        ". Telegarr never asks for your Telegram code here.")),
+    h("p", {class: "soft"}, "To change the password for these pages, run ", h("code", {}, "telegarr password"), " in the terminal."),
     h("div", {class: "acts"}, h("button", {class: "main", type: "button", onclick: async (e) => {
       const b = e.currentTarget; b.disabled = true;
       try {

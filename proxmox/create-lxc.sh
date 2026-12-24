@@ -101,4 +101,5 @@ in_ct env SHARE_GID="$SHARE_GID" bash /opt/telegarr/src/install.sh
 
 echo
 echo "Container $CTID is ready. Finish with:"
-echo "  pct exec $CTID -- telegarr setup"
+echo "  pct exec $CTID -- telegarr password    then do the rest in the web UI, or"
+echo "  pct exec $CTID -- telegarr setup       to do everything in the terminal"

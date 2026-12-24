@@ -2,6 +2,16 @@
 
 Version format: MAJOR.MINOR.PATCH. Every update gets a new number.
 
+## 0.4.0 — 2026-12-24
+- Telegram in the web UI, under Settings > Telegram: enter your API info, sign in by scanning a QR code,
+  and pick a private channel or have Telegarr make one
+- Switch to another channel or account there too. The current one keeps working until the new one is ready
+- A new install only needs `telegarr password` in the terminal. The rest can be done in the browser
+- `telegarr signin` takes your Two-Step Verification password in the terminal when an account has one
+- If Telegram signs Telegarr out, the web UI stays up and says so
+- Renaming the watched channel in Telegram no longer breaks anything
+- Telegarr shows up under its own name in Telegram's list of devices
+
 ## 0.3.0 — 2026-12-24
 - Alerts to Discord and Home Assistant, under Settings > Connect: when a video needs attention, when a
   download fails, and, if you want, for every import. Each has a Test button
