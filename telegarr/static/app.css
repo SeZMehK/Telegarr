@@ -31,6 +31,7 @@ nav button[aria-current],.tabs button[aria-pressed=true]{background:var(--on);co
 .flow{display:grid;grid-template-columns:1fr 4fr 1fr 1fr;gap:6px;font-size:13px;color:var(--soft)}
 .bar{height:10px;border-radius:5px;background:var(--track);overflow:hidden;margin-bottom:7px}
 .bar i{display:block;height:100%;width:0;border-radius:5px;background:var(--mako)}
+#rate{font-variant-numeric:tabular-nums;white-space:pre-wrap}
 .now{color:var(--mako);font-weight:600}
 .box{border-radius:10px;background:var(--side);overflow:hidden}
 table{width:100%;border-collapse:collapse}

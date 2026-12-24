@@ -105,11 +105,11 @@ function draw() {
   document.getElementById("watch").replaceChildren(h("span", {class: state.connected ? "dot" : "dot off"}),
     state.connected ? `Watching “${state.channel}”` : state.problem ? "Not signed in" : "Not connected to Telegram");
   if (!(page in views)) return;
+  const a = state.active;
   const now = JSON.stringify([page, filter, page === "history" ? state.history : state.attention,
-                              page === "activity" && [state.active, state.queue, state.problem]]);
-  if (now === shown) return;
-  shown = now;
-  views[page]();
+                              page === "activity" && [a && [a.id, a.stage], state.queue, state.problem]]);
+  if (now !== shown) { shown = now; views[page](); }
+  if (page === "activity" && a) moving(a);
 }
 
 let restarting = 0;     // until when not reaching Telegarr is expected
@@ -143,12 +143,30 @@ function activity() {
       h("button", {class: "amber", type: "button", onclick: () => open("attention")}, "Review"))));
 }
 
+function lasts(s) {
+  if (s < 60) return "under a minute left";
+  const m = Math.round(s / 60);
+  return m < 60 ? `${m} min left` : `${Math.floor(m / 60)} h ${m % 60} min left`;
+}
+
+// The parts of the panel that change every moment. Updated in place, so the Cancel button stays put
+function moving(a) {
+  const pct = a.size ? Math.min(100, Math.floor(a.got * 100 / a.size)) : 0;
+  const text = document.getElementById("rate"), label = document.getElementById("pct");
+  if (a.stage !== "downloading" || !text || !label) return;
+  label.textContent = `Downloading ${pct}%`;
+  label.previousSibling.firstChild.style.width = pct + "%";
+  const speed = a.speed === null ? "Measuring the speed…" : a.speed < 1024 ? "No data coming in right now"
+    : a.speed >= 2 ** 20 ? (a.speed / 2 ** 20).toFixed(1) + " MB/s" : Math.round(a.speed / 1024) + " KB/s";
+  text.textContent = [`${size(a.got)} of ${size(a.size)}`, speed, a.eta !== null && lasts(a.eta)].filter(Boolean).join("  ·  ");
+}
+
 function active(a, cancel) {
   const pct = a.size ? Math.min(100, Math.floor(a.got * 100 / a.size)) : 0;
   const importing = a.stage === "importing";
   const step = (label, full, now) => {
     const fill = h("i", {}); fill.style.width = full + "%";
-    return h("div", {class: now && "now"}, h("div", {class: "bar"}, fill), label);
+    return h("div", {class: now && "now"}, h("div", {class: "bar"}, fill), h("span", {id: now && "pct"}, label));
   };
   const doing = {waiting: "Waiting for the storage", downloading: `Downloading ${pct}%`, importing: "Downloaded"}[a.stage] || "Starting";
   return h("section", {class: "panel", "aria-label": "Now"},
@@ -156,7 +174,8 @@ function active(a, cancel) {
       h("div", {class: "soft"}, `${size(a.size)}, going to ${a.app}`)),
       h("button", {type: "button", disabled: importing, onclick: cancel}, "Cancel")),
     h("div", {class: "flow"}, step("Received", 100), step(doing, importing ? 100 : pct, !importing),
-      step("Match", importing ? 100 : 0), step("Import", 0, importing)));
+      step("Match", importing ? 100 : 0), step("Import", 0, importing)),
+    a.stage === "downloading" && h("div", {id: "rate", class: "soft"}));
 }
 
 function history() {

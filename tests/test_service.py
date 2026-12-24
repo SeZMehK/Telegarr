@@ -202,3 +202,34 @@ def test_never_imports_a_library_file(world):
         with pytest.raises(service.Attention, match="outside the download folder"):
             app.do_import([{"path": path, "movieId": 1}])
     assert world.imports == []
+
+
+def test_speed_and_time_left(monkeypatch):
+    clock = NS(now=100.0)
+    monkeypatch.setattr(service, "time", NS(monotonic=lambda: clock.now))
+    mb = 2 ** 20
+    j = service.Job(1, "Movie 2024", ".mkv", 100 * mb)
+    assert j.view()["speed"] is None                          # not started
+    j.stage = "downloading"
+    j.progress(0)
+    clock.now += 1
+    j.progress(2 * mb)
+    assert j.view()["speed"] is None                          # too early to tell
+    for _ in range(19):
+        clock.now += 1
+        j.progress(j.got + 2 * mb)
+    v = j.view()
+    assert abs(v["speed"] - 2 * mb) < 1000 and v["eta"] == 30
+    for _ in range(20):                                       # now slower: old seconds stop counting
+        clock.now += 1
+        j.progress(j.got + mb // 2)
+    assert abs(j.view()["speed"] - mb / 2) < 1000
+    clock.now += 60                                           # nothing arrives
+    assert j.view()["speed"] < 100_000
+    clock.now += 100_000
+    v = j.view()
+    assert v["speed"] < 1024 and v["eta"] is None
+    j.progress(0)                                             # a new try starts over
+    assert j.view()["speed"] is None
+    j.stage = "importing"
+    assert j.view()["speed"] is None and j.view()["eta"] is None
