@@ -241,3 +241,45 @@ def test_choosing_a_password(monkeypatch, tmp_path):
 
 def test_off_without_a_password(ui):
     assert asyncio.run(web.start_web(ui.d, {"channel": "Films"}, NSLog())) is None
+
+
+def test_a_whole_season_at_once(ui):
+    for n in (1, 2):
+        forward(ui, ui.d, 10 + n, f"Other Thing S01E0{n}.mkv")
+
+    async def steps(c):
+        add = {"ids": [12, 11], "app": "sonarr", "key": 88, "folder": "/media/One", "profile": 4}
+        assert await post(c, "add", **add) == (200, {"label": "Other Thing", "count": 2})
+        await settle(ui.d)
+    ui.run(steps)
+    assert len(ui.sonarr.added) == 1 and [f["episodeIds"] for i in ui.imports for f in i["files"]] == [[91], [92]] and ui.d.view()["attention"] == []
+    assert ui.d.state.d["names"] == {}                               # its own name needs no remembering
+
+
+def test_names_watching_and_queue(ui):
+    forward(ui, ui.d, 11, "Reality Shw S01E05.mkv")
+
+    async def steps(c):
+        assert (await post(c, "watch", ids=[11], app="sonarr", q="Reality Shw", on=True)) == (200, {"found": False})
+        assert (await (await c.get("/api/state")).json())["attention"][0]["watch"]["q"] == "Reality Shw"
+        assert (await post(c, "watch", ids=[11], on=False))[0] == 200
+        for wrong in ({"ids": []}, {"ids": 11}, {"ids": [99]}):
+            assert (await post(c, "dismiss", **wrong))[0] == 400
+        assert (await post(c, "show", ids=[11], app="radarr", show=5))[0] == 400
+        assert (await post(c, "pause", on=True))[0] == 200
+        assert (await post(c, "show", ids=[11], app="sonarr", show=5)) == (200, {"label": "Real Show", "count": 1})
+        assert (await post(c, "top", id=11))[0] == 200 and (await post(c, "top", id=5))[0] == 400
+        assert (await (await c.get("/api/state")).json())["held"] == "paused"
+        names = await (await c.get("/api/names")).json()
+        assert names == [{"key": "realityshw", "name": "Reality Shw", "title": "Real Show", "app": "Sonarr"}]
+        await post(c, "pause", on=False)
+        await settle(ui.d)
+        assert (await post(c, "names/forget", key="realityshw"))[0] == 200
+        assert (await post(c, "names/forget", key="realityshw"))[0] == 400
+        hours = {"on": True, "from": "23:00", "to": "07:00"}
+        for wrong in ({**hours, "from": "25:00"}, {**hours, "to": ""}, {**hours, "to": "23:00"}):
+            assert (await post(c, "settings", min_free_gb=5, hours=wrong))[0] == 400
+        assert (await post(c, "settings", min_free_gb=5, hours=hours))[0] == 200 and ui.d.hours == hours
+        assert (await (await c.get("/api/settings")).json())["hours"] == hours
+    ui.run(steps)
+    assert len(ui.imports) == 1

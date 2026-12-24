@@ -49,3 +49,11 @@ def set_apps(cfg, apps):
                 cfg[f"{k}_{f}"] = first[f]
             else:
                 cfg.pop(f"{k}_{f}", None)
+
+
+def now_open(hours, at):
+    """May downloads start at this time of day ("HH:MM")? The end can be after midnight."""
+    if not (hours or {}).get("on"):
+        return True
+    start, end = hours["from"], hours["to"]
+    return start <= at < end if start < end else at >= start or at < end

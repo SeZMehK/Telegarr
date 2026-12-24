@@ -12,10 +12,11 @@ from telethon import events, utils
 
 from . import __version__
 from .arr import KINDS, Arr, Ask, Attention, DownloadFailed
-from .config import INCOMING, MARKER, STATE, app_list, load_config, write_private
-from .importing import import_video
-from .matching import check, describe, guess_title, refuse_replacing, size_text
-from .names import is_episode, target_name
+from .config import INCOMING, MARKER, STATE, app_list, load_config, now_open, write_private
+from .importing import import_video, listed
+from .matching import (MOVIE, check, describe, guess_title, name_key, norm, parse, pick_episodes, refuse_replacing,
+                       show_name, size_text)
+from .names import is_episode, strip_tags, target_name
 from .notify import Notifier
 from .storage import move_video, storage_ready, tidy
 from .telegram import NotReady, find_channel, make_client
@@ -23,6 +24,7 @@ from .telegram import NotReady, find_channel, make_client
 ATTEMPTS = 3
 CHECK_EVERY = 300                  # seconds between checks for missed messages
 SPEED_WINDOW = 15                  # seconds the shown download speed is averaged over
+WATCH_EVERY = 24 * 3600            # seconds between searches for a title that isn't listed yet
 HISTORY = 500                      # how many imports to remember
 
 log = logging.getLogger("telegarr")
@@ -45,6 +47,7 @@ class Job:
     def __init__(self, mid, stem, ext, size, choice=None):
         self.id, self.stem, self.ext, self.size = mid, stem, ext, size or 0
         self.choice = choice                 # where it goes: {app, ids, label, how, replace, picked}
+        self.watch = {}                      # {"watch":, "found":} of a video that is tried again
         self.kind = "sonarr" if is_episode(stem) else "radarr"
         self.task = None
         self.stage, self.got, self.cancelled = "queued", 0, False
@@ -95,6 +98,10 @@ class State:
         self.d.setdefault("attention", {})   # message id -> what needs a person
         self.d.setdefault("choices", {})     # message id -> what a person picked, until it is imported
         self.d.setdefault("history", [])     # newest first
+        self.d.setdefault("names", {})       # show name in file names -> the show a person picked for it
+        self.d.setdefault("paused", False)
+        self.d.setdefault("front", [])       # videos moved to the top of the queue, first one first
+        self.d.setdefault("now", [])         # videos that don't wait for the download hours
         for a in self.d["attention"].values():       # from 0.5.0 or older
             if "kind" not in a:
                 a.update(app=a["app"].lower(), kind=a["app"].lower(), reason="unclear")
@@ -104,7 +111,7 @@ class State:
     def use_channel(self, channel_id, latest):
         """Message numbers only mean something within one channel, so a new channel starts fresh."""
         if self.d["channel"] not in (None, channel_id):
-            self.d.update(baseline=None, done=[], status={}, attention={}, choices={})
+            self.d.update(baseline=None, done=[], status={}, attention={}, choices={}, front=[], now=[])
         self.d["channel"] = channel_id
         if self.d["baseline"] is None:
             self.d["baseline"] = latest
@@ -118,9 +125,19 @@ class State:
     def finish(self, mid):
         self.d["done"].append(mid)
         self.d["choices"].pop(str(mid), None)
+        for k in ("front", "now"):
+            self.d[k] = [i for i in self.d[k] if i != mid]
         if str(mid) not in self.d["attention"]:      # otherwise its message will be updated later
             self.d["status"].pop(str(mid), None)
         self.save()
+
+
+def group_of(a):
+    """Waiting episodes of one show that need the same answer share a group. None = on its own."""
+    if a["kind"] != "sonarr" or a["reason"] not in ("missing", "where", "unclear"):
+        return None
+    key = name_key(a["stem"])
+    return key and "/".join(["number" if a.get("single") else a["reason"], key, *(f"{o['app']}:{o['ids'].get('show')}" for o in a.get("options") or [])])
 
 
 class Refused(Exception):
@@ -128,13 +145,17 @@ class Refused(Exception):
 
 
 class Drop:
-    def __init__(self, client, channel, apps, min_free_gb=20, notifier=None):
+    def __init__(self, client, channel, apps, min_free_gb=20, notifier=None, hours=None):
         self.client, self.channel = client, channel
         self.apps = apps                                      # every Radarr and Sonarr, as a list
         self.min_free = min_free_gb * 1024**3
+        self.hours = hours or {}                              # {on, from, to}: when downloads may start
         self.state = State()
         self.checking, self.pending, self.queued, self.wake = [], [], set(), asyncio.Event()
         self.asking = asyncio.Lock()                          # one library check at a time
+        self.going = asyncio.Event()                          # cleared while paused
+        if not self.state.d["paused"]:
+            self.going.set()
         self.active = None
         self.busy, self.background = set(), set()
         self.notifier = notifier or Notifier({})
@@ -181,7 +202,12 @@ class Drop:
     def line_up(self, job):
         job.stage = "queued"
         self.pending.append(job)
+        self.sort()
         self.wake.set()
+
+    def sort(self):
+        front = self.state.d["front"]
+        self.pending.sort(key=lambda j: front.index(j.id) if j.id in front else len(front))
 
     async def check(self, job):
         """Before downloading: do we know what it is, and is there no file for it yet?"""
@@ -206,7 +232,7 @@ class Drop:
         for attempt in range(1, ATTEMPTS + 1):
             try:
                 async with self.asking:
-                    match = await asyncio.to_thread(check, list(self.apps), job.stem, job.size)
+                    match = await asyncio.to_thread(check, list(self.apps), job.stem, job.size, dict(self.state.d["names"]))
                 break
             except (OSError, ValueError) as e:       # includes connection and HTTP errors
                 log.info("Library check failed (%d): %s", attempt, e)
@@ -265,6 +291,7 @@ class Drop:
         part = base / INCOMING / f"{job.id}.part"
         for attempt in range(1, ATTEMPTS + 1):
             await self.wait_for_storage(base, job)
+            await self.going.wait()
             job.stage = "downloading"
             job.got = 0
             job.samples.clear()
@@ -285,6 +312,11 @@ class Drop:
                 async def progress(got, total):
                     nonlocal last
                     job.progress(got)
+                    if not self.going.is_set() and got != total:
+                        # Telegram sends nothing more until this returns
+                        await self.say(job.id, f"Paused at {got * 100 // (total or got)}%: {job.stem}")
+                        await self.going.wait()
+                        job.samples.clear()
                     if total and time.monotonic() - last > 60:
                         last = time.monotonic()
                         await self.say(job.id, f"Downloading {got * 100 // total}% of {gb:.2f} GB: {job.stem}")
@@ -415,11 +447,18 @@ class Drop:
         app = next((a for a in self.apps if a.id == app_id), None)
         kind = app.kind if app else data.get("kind", job.kind)
         have = await asyncio.to_thread(self.downloaded, job.stem, job.ext, job.size)
-        self.state.d["attention"][str(job.id)] = {
+        self.state.d["attention"][str(job.id)] = entry = {
             **data, "stem": job.stem, "ext": job.ext, "size": job.size, "app": app_id, "kind": kind, "why": str(why),
             "reason": ask.reason if ask else "failed" if failed else "unclear", "downloaded": have, "at": time.time()}
+        group = group_of(entry)
+        others = [a for k, a in self.state.d["attention"].items() if group and k != str(job.id) and group_of(a) == group]
+        if entry["reason"] == "missing":             # a search for the title goes on for later episodes too
+            for a in (job.watch, *others):
+                entry.update({k: a[k] for k in ("watch", "found") if a.get(k)})
         self.state.save()
         await self.say(job.id, f"Needs attention: {job.stem}\n{why}")
+        if any(time.time() - a["at"] < 24 * 3600 for a in others):
+            return                                   # one alert for the show is enough
         title = "Download failed" if failed else {"have": "You already have this", "missing": "Not in your library",
                                                   "where": "Where should this go?"}.get(ask and ask.reason, "Needs attention")
         self.notifier.event("failed" if failed else "attention", title, job.stem + job.ext, str(why),
@@ -427,10 +466,14 @@ class Drop:
 
     async def worker(self):
         while True:
-            while not self.pending:
+            while not (job := self.next_up()):
                 self.wake.clear()
-                await self.wake.wait()
-            job = self.active = self.pending.pop(0)
+                try:
+                    await asyncio.wait_for(self.wake.wait(), 20)      # the download hours may begin meanwhile
+                except TimeoutError:
+                    pass
+            self.active = job
+            self.pending.remove(job)
             job.task = asyncio.ensure_future(self.handle(job))
             try:
                 async with self.guarding(job):
@@ -440,7 +483,135 @@ class Drop:
                 self.active = None
             await asyncio.to_thread(tidy, [a.local_dir for a in self.apps])
 
+    def held(self):
+        """Why no download may start right now: "paused", "hours" or None."""
+        if not self.going.is_set():
+            return "paused"
+        return None if now_open(self.hours, time.strftime("%H:%M")) else "hours"
+
+    def next_up(self):
+        held = self.held()
+        if held == "hours":
+            return next((j for j in self.pending if j.id in self.state.d["now"]), None)
+        return self.pending[0] if self.pending and not held else None
+
+    # ------------------------------------------------ titles that aren't listed yet
+
+    async def watcher(self):
+        while True:
+            await asyncio.sleep(600)
+            try:
+                await self.look_for_titles()
+            except Exception:
+                log.exception("Looking for new titles failed")
+
+    async def look_for_titles(self):
+        """Search again for the titles a person asked us to keep an eye on. Never adds anything."""
+        due = {}
+        for k, a in self.state.d["attention"].items():
+            w = a.get("watch")
+            if w and w["next"] <= time.time():
+                due.setdefault((w["app"], w["q"], w.get("year")), []).append(k)
+        for (app_id, q, year), keys in due.items():
+            app = next((a for a in self.apps if a.id == app_id), None)
+            found, wait = None, WATCH_EVERY
+            try:
+                app and app.forget()
+                found = app and await asyncio.to_thread(listed, app, q, year)
+            except (OSError, ValueError) as e:
+                log.info("Couldn't search %s for %s: %s", app.name, q, e)
+                wait = 3600
+            waiting = [a for a in (self.state.d["attention"].get(k) for k in keys) if a and a.get("watch")]
+            for a in waiting:
+                if found:
+                    del a["watch"]
+                    a["found"] = {**found, "app": app_id}
+                else:
+                    a["watch"].update(next=time.time() + wait, **({} if wait == 3600 else {"last": time.time()}))
+            self.state.save()
+            if found and waiting:
+                title = found["title"] + (f" ({found['year']})" if found["year"] else "")
+                log.info("%s can be found now", title)
+                where = f"is in {app.name} now. Press Try again." if found["in_library"] else f"can be added to {app.name} now."
+                self.notifier.event("attention", "Found it", title, f"{title} {where}", app.name)
+
+    async def watch(self, mids, app_id, q):
+        """Search once now, then once a day. Returns the title if it is there already."""
+        entries = [self.entry(m) for m in mids]
+        app, q = self.app(app_id), " ".join(str(q).split())[:200]
+        if not q or any(a["reason"] != "missing" for a in entries):
+            raise Refused("There's nothing to look for.")
+        mt = MOVIE.search(strip_tags(entries[0]["stem"])) if app.kind == "radarr" else None
+        year = int(mt["y"]) if mt else None
+        found = await asyncio.to_thread(listed, app, q, year)
+        for a in entries:
+            a.pop("watch", None)
+            a.pop("found", None)
+            if found:
+                a["found"] = {**found, "app": app.id}
+            else:
+                a["watch"] = {"app": app.id, "q": q, "year": year, "last": time.time(), "next": time.time() + WATCH_EVERY}
+        self.state.save()
+        return found
+
+    def unwatch(self, mids):
+        for m in mids:
+            self.entry(m).pop("watch", None)
+        self.state.save()
+
     # ------------------------------------------------ asked for in the web UI
+
+    def pause(self, on):
+        self.state.d["paused"] = on
+        self.state.save()
+        self.going.clear() if on else self.going.set()
+        self.wake.set()
+        log.info("Downloads paused" if on else "Downloads resumed")
+
+    def move_up(self, mid, now=False):
+        """To the top of the queue. now: also outside the download hours."""
+        if not any(j.id == mid for j in self.pending + self.checking):
+            raise Refused("That video isn't in the queue any more.")
+        d = self.state.d
+        d["front"] = [mid, *(i for i in d["front"] if i != mid)]
+        if now and mid not in d["now"]:
+            d["now"].append(mid)
+        self.state.save()
+        self.sort()
+        self.wake.set()
+
+    def remember(self, stem, app, show, title):
+        """From now on, episodes with this show name go to this show."""
+        key = name_key(stem)
+        if key:
+            self.state.d["names"][key] = {"name": show_name(stem)[0], "app": app.id, "show": show, "title": title,
+                                          "at": time.time()}
+            log.info("Remembered: %s is %s", show_name(stem)[0], title)
+
+    def forget_name(self, key):
+        if not self.state.d["names"].pop(key, None):
+            raise Refused("That name is already forgotten.")
+        self.state.save()
+
+    async def use_show(self, mids, app_id, show):
+        """Every one of these waiting episodes belongs to this show. Each finds its own episode."""
+        entries = [self.entry(m) for m in mids]
+        app = self.app(app_id)
+        if app.kind != "sonarr" or not entries:
+            raise Refused("Pick a show.")
+        s = await asyncio.to_thread(app.call, "GET", f"series/{int(show)}")
+        for a in entries:
+            key = name_key(a["stem"])
+            if not key:
+                raise Refused("These names have no show in them. Choose the episodes one by one.")
+            if a["reason"] == "missing" and key == norm(s["title"]):
+                self.state.d["names"].pop(key, None)         # found by its own name from now on
+            else:
+                self.remember(a["stem"], app, s["id"], s["title"])
+        for m in mids:
+            if str(m) in self.state.d["attention"] and m not in self.queued:
+                await self.retry(m)
+        return s["title"]
 
     async def cancel(self, mid):
         for job in self.pending:
@@ -480,7 +651,9 @@ class Drop:
         self.again(mid)
         for app in self.apps:
             app.forget()                             # it may have been added a moment ago
-        await self.add(Job(mid, a["stem"], a["ext"], a["size"]))
+        job = Job(mid, a["stem"], a["ext"], a["size"])
+        job.watch = {k: a[k] for k in ("watch", "found") if a.get(k)}
+        await self.add(job)
 
     def dismiss(self, mid):
         a = self.entry(mid)
@@ -499,6 +672,8 @@ class Drop:
             if not replace:
                 refuse_replacing(match, size_text(a["size"]))
             here = await asyncio.to_thread(self.downloaded, a["stem"], a["ext"], a["size"])
+            if app.kind == "sonarr" and a["reason"] in ("missing", "where", "unclear"):
+                await self.learn(a, app, match)
         except BaseException:
             self.busy.discard(mid)
             raise
@@ -515,6 +690,20 @@ class Drop:
         self.again(mid)
         await self.add(job)
         return match.label, True
+
+    async def learn(self, a, app, match):
+        """Remember what a person picked, but only if the file name's own numbers point at the same episode.
+        Otherwise the show is numbered differently here, and later episodes would end up wrong."""
+        try:
+            show = match.ids["show"]
+            s = await asyncio.to_thread(app.call, "GET", f"series/{show}")
+            eps = await asyncio.to_thread(app.call, "GET", f"episode?seriesId={show}")
+            read = (await asyncio.to_thread(parse, app, a["stem"])).get("parsedEpisodeInfo")
+        except (OSError, ValueError):
+            return
+        same = sorted(e["id"] for e in pick_episodes(eps, read)) == sorted(match.ids["episodes"])
+        if same and (a["reason"] != "missing" or name_key(a["stem"]) != norm(s["title"])):
+            self.remember(a["stem"], app, show, s["title"])
 
     async def finish_pick(self, job, app):
         try:
@@ -538,10 +727,12 @@ class Drop:
                     "kind": a["kind"], "why": a["why"], "reason": a["reason"], "match": a.get("match"),
                     "options": a.get("options"), "new": a.get("new") or size_text(a["size"] or 0),
                     "downloaded": a["downloaded"], "at": a["at"], "busy": int(k) in self.busy,
-                    "guess": guess_title(a["stem"])}
+                    "guess": guess_title(a["stem"]), "group": group_of(a),
+                    "watch": a.get("watch"), "found": a.get("found")}
                    for k, a in self.state.d["attention"].items()]
         return {"active": show(self.active) if self.active else None,
-                "queue": [show(j) for j in self.pending + self.checking],
+                "queue": [{**show(j), "now": j.id in self.state.d["now"]} for j in self.pending + self.checking],
+                "held": self.held(), "hours": self.hours if self.hours.get("on") else None,
                 "attention": sorted(waiting, key=lambda a: -a["at"]),
                 "history": self.state.d["history"]}
 
@@ -563,7 +754,7 @@ async def connect(cfg):
     except BaseException:
         await client.disconnect()
         raise
-    drop = Drop(client, channel, make_apps(cfg), cfg.get("min_free_gb", 20), Notifier(cfg))
+    drop = Drop(client, channel, make_apps(cfg), cfg.get("min_free_gb", 20), Notifier(cfg), cfg.get("hours"))
     cfg["channel"] = channel.title               # it may have been renamed in Telegram
     # First start: ignore everything already in the channel
     latest = await client.get_messages(channel, limit=1)
@@ -603,7 +794,7 @@ async def run():
         raise SystemExit("Telegram isn't ready and the web UI couldn't start.")
     tasks = [asyncio.ensure_future(restart.wait())]
     if drop:
-        tasks += [asyncio.ensure_future(t) for t in (drop.worker(), drop.poll(), drop.client.run_until_disconnected())]
+        tasks += [asyncio.ensure_future(t) for t in (drop.worker(), drop.poll(), drop.watcher(), drop.client.run_until_disconnected())]
     try:
         done, waiting = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         for t in waiting:

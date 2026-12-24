@@ -10,7 +10,7 @@ import pytest
 from fakes import forward, real_sleep
 
 from telegarr import importing, service, setup, storage
-from telegarr.config import app_list, set_apps
+from telegarr.config import app_list, now_open, set_apps
 from telegarr.matching import guess_title, search
 
 
@@ -26,7 +26,7 @@ from telegarr.matching import guess_title, search
     ("Real.Show.S01E05.mkv", "Imported: Real Show S01E05"),
     ("Reel Show S01E05.mkv", "Imported: Real Show S01E05 (close spelling"),
     ("Reel Show S01E09.mkv", "You already have Real Show S01E09"),
-    ("Reel Show S01E99.mkv", "can't tell which episode"),
+    ("Reel Show S01E99.mkv", "doesn't list that episode"),
     ("Other Thing S01E01.mkv", "Other Thing isn't in Sonarr yet")])
 def test_import(world, name, want):
     forward(world, world.drop(), 11, name)
@@ -417,3 +417,220 @@ def test_speed_and_time_left(monkeypatch):
     assert j.view()["speed"] is None
     j.stage = "importing"
     assert j.view()["speed"] is None and j.view()["eta"] is None
+
+
+# ---------------------------------------------------------------- groups, remembered names, watching
+
+def season(world, d, show="Other Thing", numbers=(1, 2), first=11):
+    for i, n in enumerate(numbers):
+        forward(world, d, first + i, f"{show} S01E{n:02}.mkv")
+
+
+async def finish(d):
+    d.wake, d.asking = asyncio.Event(), asyncio.Lock()
+    worker = asyncio.ensure_future(d.worker())
+    while d.queued or d.busy:
+        await real_sleep(0.01)
+    worker.cancel()
+
+
+def alerts(d):
+    out = []
+    d.notifier = NS(event=lambda *a: out.append(a))
+    return out
+
+
+def test_one_answer_for_a_whole_show(world):
+    d = world.drop()
+    seen = alerts(d)
+    season(world, d, "Reality Shw", (5, 9, 42))
+    v = d.view()["attention"]
+    assert len({a["group"] for a in v}) == 1 and v[0]["group"] and len(seen) == 1
+
+    async def go():
+        assert await d.use_show([11, 12, 13], "sonarr", 5) == "Real Show"
+        await finish(d)
+    asyncio.run(go())
+    left = {a["id"]: a for a in d.view()["attention"]}
+    assert world.tg.last(11) == "Imported: Real Show S01E05 (remembered name)"
+    assert left[12]["reason"] == "have" and left[13]["reason"] == "unclear" and left[13]["group"] == "number/realityshw"
+    assert len(world.imports) == 1                    # the one with a file wasn't replaced
+    world.sonarr.episodes.append({"id": 20, "seriesId": 5, "seasonNumber": 1, "episodeNumber": 6})
+    d = world.drop()                                  # still known after a restart
+    forward(world, d, 14, "[MS] Reality.Shw.S01E06.1080p.mkv")
+    assert world.tg.last(14) == "Imported: Real Show S01E06 (remembered name)"
+    d.forget_name("realityshw")
+    forward(world, d, 15, "Reality Shw S01E07.mkv")
+    assert "isn't in Sonarr" in world.tg.last(15)
+
+
+def test_different_shows_are_not_grouped(world):
+    d = world.drop()
+    season(world, d, "Other Thing", (1,))
+    season(world, d, "Third Thing", (1,), 12)
+    forward(world, d, 13, "Nope (2021).mkv")
+    groups = [a["group"] for a in d.view()["attention"]]
+    assert groups[0] is None and len(set(groups)) == 3
+
+
+@pytest.mark.parametrize("episode,known", [(7, True), (9, False)])
+def test_a_pick_is_remembered_only_when_the_numbers_agree(world, episode, known):
+    world.sonarr.episodes[1]["hasFile"] = False
+    d = world.drop()
+    season(world, d, "Reality Shw", (5,))
+
+    async def go():
+        await d.pick(11, "sonarr", {"show": 5, "episodes": [episode]})
+        await finish(d)
+    asyncio.run(go())
+    assert bool(d.state.d["names"]) is known
+
+
+def test_keep_checking(world):
+    d = world.drop()
+    seen = alerts(d)
+    world.sonarr.web.clear()
+    season(world, d)
+
+    async def go():
+        assert await d.watch([11, 12], "sonarr", "Other Thing") is None
+        await d.look_for_titles()                     # not due yet
+        world.sonarr.web += [{"tvdbId": 5, "title": "Another Thing Entirely", "year": 2026}]
+        for a in d.state.d["attention"].values():
+            a["watch"]["next"] = 0
+        await d.look_for_titles()                     # nothing that is clearly it
+        assert len(seen) == 1 and all(a["watch"]["next"] > time.time() for a in d.view()["attention"])
+        world.sonarr.web += [{"tvdbId": 88, "title": "Other Thing", "year": 2026}]
+        world.errors = 1                              # Sonarr is away for a moment
+        for a in d.state.d["attention"].values():
+            a["watch"]["next"] = 0
+        await d.look_for_titles()
+        assert len(seen) == 1 and all(a["watch"] for a in d.view()["attention"])
+        for a in d.state.d["attention"].values():
+            a["watch"]["next"] = 0
+        await d.look_for_titles()
+    asyncio.run(go())
+    assert len(seen) == 2 and seen[1][2] == "Other Thing (2026)" and "can be added" in seen[1][3]
+    assert all(a["found"]["title"] == "Other Thing" and not a["watch"] for a in d.view()["attention"])
+    assert world.sonarr.added == [] and world.tg.downloads == 0
+    forward(world, d, 13, "Other Thing S01E03.mkv")   # a later episode joins in
+    assert len({a["group"] for a in d.view()["attention"]}) == 1 and d.view()["attention"][0]["found"] and len(seen) == 2
+
+
+def test_watching_goes_on_after_trying_again(world):
+    d = world.drop()
+    world.sonarr.web.clear()
+    season(world, d, numbers=(1,))
+
+    async def go():
+        d.asking = asyncio.Lock()
+        await d.watch([11], "sonarr", "Other Thing")
+        await d.retry(11)
+        await finish(d)
+        assert d.view()["attention"][0]["watch"]["q"] == "Other Thing"
+        d.unwatch([11])
+        assert not d.view()["attention"][0]["watch"]
+    asyncio.run(go())
+
+
+# ---------------------------------------------------------------- queue controls
+
+def put(world, *names):
+    for i, n in enumerate(names):
+        world.tg.messages.append(NS(id=11 + i, message="", document=1, media=1, file=NS(
+            name=n, mime_type="video/x-matroska", ext=".mkv", size=5)))
+
+
+def test_move_to_the_top_survives_a_restart(world):
+    put(world, "Known 2024.mkv", "Adventures 2026.mkv", "Real.Show.S01E05.mkv")
+
+    async def go(d, move):
+        await d.catch_up()
+        while d.checking:
+            await real_sleep(0.01)
+        if move:
+            d.move_up(13)
+        return [j.id for j in d.pending]
+    assert asyncio.run(go(world.drop(), True)) == [13, 11, 12]
+    d = world.drop()
+    assert asyncio.run(go(d, False)) == [13, 11, 12]
+    asyncio.run(finish(d))
+    assert d.state.d["front"] == [] and [h["title"] for h in d.view()["history"]][-1] == "Real Show S01E05"
+
+
+def test_pause_and_resume(world):
+    put(world, "Known 2024.mkv", "Adventures 2026.mkv")
+    d = world.drop()
+    half = asyncio.Event()
+
+    async def slow(msg, file, progress_callback):
+        world.tg.downloads += 1
+        file.write(b"12")
+        half.set()
+        await real_sleep(0.05)
+        await progress_callback(2, 5)
+        file.write(b"345")
+        await progress_callback(5, 5)
+    world.tg.download_media = slow
+
+    async def go():
+        await d.catch_up()
+        worker = asyncio.ensure_future(d.worker())
+        await half.wait()
+        d.pause(True)
+        await real_sleep(0.3)
+        assert world.tg.last(11).startswith("Paused at 40%") and d.view()["held"] == "paused" and world.imports == []
+        assert world.drop().held() == "paused"        # after a restart too
+        d.pause(False)
+        while d.queued:
+            await real_sleep(0.01)
+        worker.cancel()
+    asyncio.run(go())
+    assert world.tg.downloads == 2 and len(world.imports) == 2
+
+
+def test_cancel_while_paused(world):
+    put(world, "Known 2024.mkv")
+    d = world.drop()
+
+    async def slow(msg, file, progress_callback):
+        d.pause(True)
+        await progress_callback(2, 5)
+    world.tg.download_media = slow
+
+    async def go():
+        await d.catch_up()
+        worker = asyncio.ensure_future(d.worker())
+        while not world.tg.last(11).startswith("Paused"):
+            await real_sleep(0.01)
+        await d.cancel(11)
+        while d.queued:
+            await real_sleep(0.01)
+        worker.cancel()
+    asyncio.run(go())
+    assert world.tg.last(11).startswith("Cancelled") and not list((world.root / "movies/.incoming").iterdir())
+
+
+def test_download_hours(world, monkeypatch):
+    night = {"on": True, "from": "23:00", "to": "07:00"}
+    assert [now_open(night, t) for t in ("22:59", "23:00", "03:00", "07:00")] == [False, True, True, False]
+    day = {"on": True, "from": "09:00", "to": "17:00"}
+    assert [now_open(day, t) for t in ("08:59", "09:00", "17:00")] == [False, True, False]
+    assert now_open({**day, "on": False}, "03:00") and now_open(None, "03:00")
+
+    monkeypatch.setattr(service, "now_open", lambda hours, at: False)
+    put(world, "Known 2024.mkv", "Adventures 2026.mkv")
+    d = world.drop()
+
+    async def go():
+        await d.catch_up()
+        worker = asyncio.ensure_future(d.worker())
+        await real_sleep(0.3)
+        assert world.tg.downloads == 0 and d.view()["held"] == "hours"
+        d.move_up(12, now=True)
+        while 12 in d.queued:
+            await real_sleep(0.01)
+        await real_sleep(0.1)
+        worker.cancel()
+    asyncio.run(go())
+    assert [h["title"] for h in d.view()["history"]] == ["Adventures (2026)"] and [j.id for j in d.pending] == [11]

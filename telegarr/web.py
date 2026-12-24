@@ -4,6 +4,7 @@ import logging
 import re
 import secrets
 import shutil
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -109,7 +110,9 @@ class UI:
                 web.post("/api/dismiss", self.dismiss), web.post("/api/pick", self.pick),
                 web.get("/api/library", self.library), web.get("/api/episodes", self.episodes),
                 web.get("/api/lookup", self.lookup), web.get("/api/choices", self.choices),
-                web.post("/api/add", self.add),
+                web.post("/api/add", self.add), web.post("/api/show", self.show), web.post("/api/watch", self.watch),
+                web.post("/api/pause", self.pause), web.post("/api/top", self.top),
+                web.get("/api/names", self.names), web.post("/api/names/forget", self.forget_name),
                 web.get("/", self.page), web.static("/static", STATIC)]
 
     async def page(self, request):
@@ -141,7 +144,8 @@ class UI:
     # ---------------- activity
 
     async def state(self, request):
-        view = self.running.view() if self.running else {"active": None, "queue": [], "attention": [], "history": []}
+        view = self.running.view() if self.running else {
+            "active": None, "queue": [], "attention": [], "history": [], "held": None, "hours": None}
         return web.json_response({**view, "apps": [{"id": a.id, "name": a.name, "kind": a.kind} for a in self.apps],
                                   "channel": self.cfg.get("channel") or "", "version": __version__,
                                   "problem": self.problem,
@@ -152,11 +156,55 @@ class UI:
         return web.json_response({"ok": True})
 
     async def retry(self, request):
-        await self.drop.retry(int((await body(request))["id"]))
+        for mid in self.mids(await body(request)):
+            await self.drop.retry(mid)
         return web.json_response({"ok": True})
 
     async def dismiss(self, request):
-        self.drop.dismiss(int((await body(request))["id"]))
+        for mid in self.mids(await body(request)):
+            self.drop.dismiss(mid)
+        return web.json_response({"ok": True})
+
+    @staticmethod
+    def mids(b):
+        """The waiting videos meant: one, or all episodes of a show."""
+        ids = b["ids"] if "ids" in b else [b["id"]]
+        if not isinstance(ids, list) or not ids:
+            raise ValueError("ids")
+        return sorted({int(i) for i in ids})         # oldest first, so a season stays in order
+
+    async def show(self, request):
+        """All these episodes belong to one show in the library."""
+        b = await body(request)
+        mids = self.mids(b)
+        title = await self.drop.use_show(mids, b["app"], int(b["show"]))
+        return web.json_response({"label": title, "count": len(mids)})
+
+    async def watch(self, request):
+        b = await body(request)
+        if b.get("on") is not True:
+            self.drop.unwatch(self.mids(b))
+            return web.json_response({"ok": True})
+        found = await self.drop.watch(self.mids(b), b["app"], b["q"])
+        return web.json_response({"found": bool(found)})
+
+    async def pause(self, request):
+        self.drop.pause((await body(request))["on"] is True)
+        return web.json_response({"ok": True})
+
+    async def top(self, request):
+        b = await body(request)
+        self.drop.move_up(int(b["id"]), b.get("now") is True)
+        return web.json_response({"ok": True})
+
+    async def names(self, request):
+        apps = {a.id: a.name for a in self.apps}
+        known = self.running.state.d["names"] if self.running else {}
+        return web.json_response([{"key": k, "name": n["name"], "title": n["title"], "app": apps[n["app"]]}
+                                  for k, n in sorted(known.items()) if n["app"] in apps])
+
+    async def forget_name(self, request):
+        self.drop.forget_name(str((await body(request))["key"]))
         return web.json_response({"ok": True})
 
     async def pick(self, request):
@@ -201,8 +249,8 @@ class UI:
     async def add(self, request):
         """Add a missing title, then take the waiting video as that title."""
         b = await body(request)
-        mid, app = int(b["id"]), self.app(b["app"])
-        stem = self.drop.entry(mid)["stem"]
+        mids, app = self.mids(b), self.app(b["app"])
+        mid, stem = mids[0], [self.drop.entry(m)["stem"] for m in mids][0]
         new = await asyncio.to_thread(add_title, app, int(b["key"]), str(b["folder"]), int(b["profile"]),
                                       str(b.get("monitor") or "none"), str(b.get("series_type") or "standard"))
         log.info("Added to %s: %s", app.name, str(b.get("title") or "")[:200])
@@ -210,6 +258,8 @@ class UI:
             ids = {"movie": new}
         else:
             eps = await asyncio.to_thread(episodes_after_adding, app, new)
+            if len(mids) > 1:
+                return web.json_response({"label": await self.drop.use_show(mids, app.id, new), "count": len(mids)})
             mine = pick_episodes(eps, (await asyncio.to_thread(parse, app, stem)).get("parsedEpisodeInfo"))
             if not mine:                             # it's in the library now, but which episode is this?
                 return web.json_response({"show": new, "ready": bool(eps)})
@@ -220,7 +270,8 @@ class UI:
     # ---------------- settings
 
     async def settings(self, request):
-        return web.json_response({"min_free_gb": self.cfg.get("min_free_gb", 20), "apps": [
+        return web.json_response({"min_free_gb": self.cfg.get("min_free_gb", 20), "clock": time.strftime("%H:%M"),
+                                  "hours": self.cfg.get("hours") or {"on": False, "from": "23:00", "to": "07:00"}, "apps": [
             {**{k: a[k] for k in ("id", "name", "kind", "url", "local_dir", "app_dir")},
              "has_key": bool(a["key"])} for a in app_list(self.cfg)]})      # the key itself never leaves
 
@@ -230,6 +281,8 @@ class UI:
         self.cfg.update(new)
         if self.running:
             self.running.apps = make_apps(new)
+            self.running.hours = new.get("hours") or {}
+            self.running.wake.set()
             self.running.min_free = new.get("min_free_gb", 20) * 1024**3
         log.info("Settings saved in the web UI")
 
@@ -299,10 +352,17 @@ class UI:
         return web.json_response({"ok": True})
 
     async def save_settings(self, request):
-        free = int((await body(request))["min_free_gb"])
+        b = await body(request)
+        free, hours = int(b["min_free_gb"]), b.get("hours") or self.cfg.get("hours") or {}
         if not 0 <= free <= 100000:
             raise Refused("Free space to keep must be 0 or more.")
-        self.store({**self.cfg, "min_free_gb": free})
+        if hours:
+            hours = {"on": hours.get("on") is True, "from": str(hours["from"]), "to": str(hours["to"])}
+            if not all(re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", hours[k]) for k in ("from", "to")):
+                raise Refused("Enter both times, like 23:00.")
+            if hours["on"] and hours["from"] == hours["to"]:
+                raise Refused("The two times are the same. Turn the download hours off to allow the whole day.")
+        self.store({**self.cfg, "min_free_gb": free, "hours": hours})
         return web.json_response({"ok": True})
 
     # ---------------- Telegram

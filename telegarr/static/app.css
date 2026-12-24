@@ -79,3 +79,6 @@ ol{margin:0;padding-left:22px}.command{display:inline-block;padding:10px 14px;bo
 .choice .soft{font-size:14px}
 .choice .about{flex:1 0 100%;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
 @media(max-width:760px){.picker{padding:12px}.list{max-height:65vh}}
+summary{cursor:pointer;min-height:32px;color:var(--soft)}details ul{margin:6px 0 0;padding-left:20px;max-height:260px;overflow:auto;overflow-wrap:anywhere;color:var(--soft)}
+.known{flex:none;padding:8px 14px;border-radius:6px;background:var(--ground);overflow-wrap:anywhere}.known>div{flex:1 1 180px;min-width:0}
+.acts button{padding-block:6px;overflow-wrap:anywhere}

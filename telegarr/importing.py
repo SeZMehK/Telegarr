@@ -5,7 +5,7 @@ import urllib.error
 import urllib.parse
 
 from .arr import Ask, Attention, file_entry, reasons
-from .matching import describe, refuse_replacing
+from .matching import MIN_SIMILARITY, describe, refuse_replacing, similarity
 
 
 def import_video(app, folder, ids, how, replace=False, picked=False):
@@ -42,6 +42,14 @@ def lookup(app, text):
     return [{"key": x[key], "title": x.get("title") or "", "year": x.get("year") or None,
              "overview": (x.get("overview") or "")[:220], "in_library": have.get(x[key])}
             for x in found[:20] if x.get(key)]
+
+
+def listed(app, text, year=None):
+    """Is a title out there yet that is called this? Only a clear match counts, as nobody is looking."""
+    for x in lookup(app, text):
+        if similarity(text, x["title"]) >= MIN_SIMILARITY and (not year or not x["year"] or abs(x["year"] - year) <= 1):
+            return x
+    return None
 
 
 def choices(app):

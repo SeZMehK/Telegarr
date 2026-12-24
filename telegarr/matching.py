@@ -186,6 +186,12 @@ def show_name(name):
     return title, re.sub(r"[\s(]*\b(19|20)\d{2}\)?\s*$", "", title).strip()
 
 
+def name_key(name):
+    """What the show is called in this file name, in a form that stays the same for every episode."""
+    title, plain = show_name(name)
+    return title and (norm(plain) or norm(title) or title.lower())
+
+
 def named(shows, title, bare=False):
     """Shows with exactly this title. bare: ignore a year at the end of the show's own title."""
     want = norm(title)
@@ -193,15 +199,20 @@ def named(shows, title, bare=False):
         re.sub(r"\s*\(\d{4}\)$", "", s.get("title") or "") if bare else s.get("title"))]
 
 
-def match_episode(apps, name):
+def match_episode(apps, name, names=None):
     title, plain = show_name(name)
     parsed = {app.id: parse(app, name) for app in apps}
     quality = next((q for q in (quality_of(p.get("parsedEpisodeInfo")) for p in parsed.values()) if q), "")
     library = {app.id: app.library() for app in apps}
     found = []
+    # 0. A person already said what this name means
+    known = (names or {}).get(name_key(name))
+    if known:
+        found = [(app, s, "Remembered name") for app in apps if app.id == known["app"]
+                 for s in library[app.id] if s["id"] == known["show"]]
     # 1. The exact title in your own library. This comes first because Sonarr can also know the same
     #    name as another show's nickname, and then its own lookup points at the wrong one.
-    if title:
+    if title and not found:
         year = re.search(r"\b(19|20)\d{2}\)?\s*$", title)
         year = int(year[0].strip(") ")) if year else None
         for app in apps:
@@ -236,7 +247,10 @@ def match_episode(apps, name):
             out.append((app, {"show": s["id"], "episodes": [e["id"] for e in eps]}, how))
     if found and not out:
         app, s, _ = found[0]
-        raise Ask("unclear", f"It looks like {s['title']}, but {app.name} can't tell which episode it is.", app=app.id)
+        info = parsed[app.id].get("parsedEpisodeInfo") or {}
+        numbered = info.get("episodeNumbers") or info.get("absoluteEpisodeNumbers") or info.get("airDate")
+        why = "doesn't list that episode, or not yet" if numbered else "can't tell which episode it is"
+        raise Ask("unclear", f"It looks like {s['title']}, but {app.name} {why}.", app=app.id, single=True)
     return out, quality
 
 
@@ -254,7 +268,7 @@ def anime_match(apps, name):
     return out
 
 
-def check(apps, name, size=0):
+def check(apps, name, size=0, names=None):
     """The one place a video belongs. Raises Ask when a person has to decide."""
     movies = [a for a in apps if a.kind == "radarr"]
     shows = [a for a in apps if a.kind == "sonarr"]
@@ -263,7 +277,7 @@ def check(apps, name, size=0):
     try:
         if tv:
             need(shows, "a TV episode", kind)
-            found, quality = match_episode(shows, name)
+            found, quality = match_episode(shows, name, names)
         else:
             found, quality = exact_movie(movies, name)
             if not found and not MOVIE.search(strip_tags(name)):
