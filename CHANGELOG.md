@@ -2,6 +2,10 @@
 
 Version format: MAJOR.MINOR.PATCH. Every update gets a new number.
 
+## 0.6.1 — 2026-12-24
+- Fixed: long lists of titles or episodes overlapped and couldn't be read, most of all on phones
+- Descriptions are cut to two lines, and picking a new title brings its folder choices into view
+
 ## 0.6.0 — 2026-12-24
 - **Checks before downloading:** Telegarr looks in your library first. If you already have the video, it
   asks before downloading and shows both copies side by side
