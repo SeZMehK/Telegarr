@@ -25,6 +25,7 @@ from telegarr.arr import guess_title, search
     ("Real.Show.S01E05.mkv", "Imported: Real Show S01E05"),
     ("Reel Show S01E06.mkv", "Imported: Real Show S01E05 (close spelling"),
     ("Reel Show S01E09.mkv", "already has a file"),
+    ("Reel Show S01E99.mkv", "couldn't work out which episode"),
     ("Other Thing S01E01.mkv", "isn't in Sonarr")])
 def test_import(world, name, want):
     forward(world, world.drop(), 11, name)
@@ -192,3 +193,12 @@ def test_search_and_guess():
     assert [m["title"] for m in search(movies, "known")] == ["Known", "The Known World", "Knowm"]
     assert guess_title("[AB] Real.Show.S01E05.1080p") == "Real Show"
     assert guess_title("Some.Movie.(2021).1080p") == "Some Movie"
+
+
+def test_never_imports_a_library_file(world):
+    """Whatever Radarr or Sonarr answers, only Telegarr's own downloads are ever imported."""
+    app = world.drop().apps["Radarr"]
+    for path in ("/library/Movie/old.mkv", "/app/movies-old/x.mkv", "/app/movies/../../library/x.mkv"):
+        with pytest.raises(service.Attention, match="outside the download folder"):
+            app.do_import([{"path": path, "movieId": 1}])
+    assert world.imports == []

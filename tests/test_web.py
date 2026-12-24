@@ -85,7 +85,8 @@ def test_replacing_needs_a_clear_yes(ui):
         assert (await c.post("/api/pick", json={"id": 11, "movie": 3, "replace": True}, headers=H)).status == 200
         await settle(ui.d)
     ui.run(steps)
-    assert ui.imports[0]["files"][0]["movieId"] == 3
+    assert [(f["movieId"], f["path"]) for f in ui.imports[0]["files"]] == [
+        (3, "/app/movies/Has File (2020)/Has File (2020).mkv")]
 
 
 def test_pick_an_episode(ui):
@@ -99,7 +100,8 @@ def test_pick_an_episode(ui):
         assert (await c.post("/api/pick", json={"id": 11, "show": 5, "episode": 7}, headers=H)).status == 200
         await settle(ui.d)
     ui.run(steps)
-    assert ui.imports[0]["files"][0]["episodeIds"] == [7]
+    assert [(f["episodeIds"], f["path"]) for f in ui.imports[0]["files"]] == [
+        ([7], "/app/tv/Other Thing S01E01/Other Thing S01E01.mkv")]
 
 
 def test_retry_and_dismiss(ui):
