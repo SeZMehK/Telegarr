@@ -67,6 +67,7 @@ echo "==> Getting Telegarr"
 URL="https://github.com/$REPO.git"
 if ! in_ct env GIT_TERMINAL_PROMPT=0 git ls-remote "$URL" </dev/null >/dev/null 2>&1; then
   # Private repository: use a read-only key that works for this one repository
+  # shellcheck disable=SC2016  # expands inside the container
   in_ct bash -euc '
     install -d -m 700 /root/.ssh
     [ -f /root/.ssh/telegarr_deploy ] || ssh-keygen -q -t ed25519 -N "" -C "telegarr-update" -f /root/.ssh/telegarr_deploy
@@ -92,6 +93,7 @@ if ! in_ct env GIT_TERMINAL_PROMPT=0 git ls-remote "$URL" </dev/null >/dev/null 
     done
   fi
 fi
+# shellcheck disable=SC2016  # expands inside the container
 in_ct sh -euc 'mkdir -p /etc/telegarr /opt/telegarr; echo "$1" > /etc/telegarr/repo; [ -d /opt/telegarr/src/.git ] || git clone -q "$1" /opt/telegarr/src' _ "$URL"
 in_ct env SHARE_GID="$SHARE_GID" bash /opt/telegarr/src/install.sh
 
