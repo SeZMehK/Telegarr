@@ -5,17 +5,19 @@ import logging
 import shutil
 import time
 from collections import deque
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from telethon import events, utils
 
 from . import __version__
-from .arr import (Arr, Attention, DownloadFailed, HasFile, guess_title, import_episode, import_movie, pick_episode,
-                  pick_movie)
-from .config import INCOMING, MARKER, STATE, load_config, write_private
+from .arr import KINDS, Arr, Ask, Attention, DownloadFailed
+from .config import INCOMING, MARKER, STATE, app_list, load_config, write_private
+from .importing import import_video
+from .matching import check, describe, guess_title, refuse_replacing, size_text
 from .names import is_episode, target_name
 from .notify import Notifier
-from .storage import storage_ready, tidy
+from .storage import move_video, storage_ready, tidy
 from .telegram import NotReady, find_channel, make_client
 
 ATTEMPTS = 3
@@ -40,10 +42,11 @@ class LogBuffer(logging.Handler):
 class Job:
     """One forwarded video."""
 
-    def __init__(self, mid, stem, ext, size):
+    def __init__(self, mid, stem, ext, size, choice=None):
         self.id, self.stem, self.ext, self.size = mid, stem, ext, size or 0
-        self.tv = is_episode(stem)
-        self.app = "Sonarr" if self.tv else "Radarr"
+        self.choice = choice                 # where it goes: {app, ids, label, how, replace, picked}
+        self.kind = "sonarr" if is_episode(stem) else "radarr"
+        self.task = None
         self.stage, self.got, self.cancelled = "queued", 0, False
         self.samples = deque()               # (time, bytes) of the last seconds
 
@@ -72,10 +75,11 @@ class Job:
         at, got = self.samples[0]
         return (self.got - got) / (now - at)
 
-    def view(self):
+    def view(self, app=None):
         speed = self.speed()
         eta = (self.size - self.got) / speed if speed and speed >= 1024 and self.size else None
-        return {"id": self.id, "name": self.stem + self.ext, "app": self.app, "size": self.size,
+        return {"id": self.id, "name": self.stem + self.ext, "app": app or KINDS[self.kind],
+                "label": (self.choice or {}).get("label") or "", "size": self.size,
                 "stage": self.stage, "got": self.got, "speed": speed and round(speed), "eta": eta and round(eta)}
 
 
@@ -89,12 +93,18 @@ class State:
         self.d.setdefault("done", [])        # finished messages, so a restart never repeats one
         self.d.setdefault("status", {})      # message id -> id of our status message
         self.d.setdefault("attention", {})   # message id -> what needs a person
+        self.d.setdefault("choices", {})     # message id -> what a person picked, until it is imported
         self.d.setdefault("history", [])     # newest first
+        for a in self.d["attention"].values():       # from 0.5.0 or older
+            if "kind" not in a:
+                a.update(app=a["app"].lower(), kind=a["app"].lower(), reason="unclear")
+        for x in self.d["history"]:
+            x.setdefault("kind", x["app"].lower())
 
     def use_channel(self, channel_id, latest):
         """Message numbers only mean something within one channel, so a new channel starts fresh."""
         if self.d["channel"] not in (None, channel_id):
-            self.d.update(baseline=None, done=[], status={}, attention={})
+            self.d.update(baseline=None, done=[], status={}, attention={}, choices={})
         self.d["channel"] = channel_id
         if self.d["baseline"] is None:
             self.d["baseline"] = latest
@@ -107,6 +117,7 @@ class State:
 
     def finish(self, mid):
         self.d["done"].append(mid)
+        self.d["choices"].pop(str(mid), None)
         if str(mid) not in self.d["attention"]:      # otherwise its message will be updated later
             self.d["status"].pop(str(mid), None)
         self.save()
@@ -117,15 +128,22 @@ class Refused(Exception):
 
 
 class Drop:
-    def __init__(self, client, channel, radarr, sonarr, min_free_gb=20, notifier=None):
+    def __init__(self, client, channel, apps, min_free_gb=20, notifier=None):
         self.client, self.channel = client, channel
-        self.apps = {"Radarr": radarr, "Sonarr": sonarr}      # either can be None
+        self.apps = apps                                      # every Radarr and Sonarr, as a list
         self.min_free = min_free_gb * 1024**3
         self.state = State()
-        self.pending, self.queued, self.wake = [], set(), asyncio.Event()
-        self.active = self.task = None
+        self.checking, self.pending, self.queued, self.wake = [], [], set(), asyncio.Event()
+        self.asking = asyncio.Lock()                          # one library check at a time
+        self.active = None
         self.busy, self.background = set(), set()
         self.notifier = notifier or Notifier({})
+
+    def app(self, app_id):
+        app = next((a for a in self.apps if a.id == app_id), None)
+        if not app:
+            raise Attention("The Radarr or Sonarr it was for is no longer set up.")
+        return app
 
     async def say(self, mid, text):
         """Post or update the one status message for this video."""
@@ -147,14 +165,77 @@ class Drop:
             return
         name = target_name(msg)
         if name:
-            await self.add(Job(msg.id, *name, msg.file.size))
+            await self.add(Job(msg.id, *name, msg.file.size, self.state.d["choices"].get(str(msg.id))))
 
     async def add(self, job):
         self.queued.add(job.id)
+        log.info("Queued: %s%s", job.stem, job.ext)
+        if job.choice:                               # a person already decided
+            self.line_up(job)
+        else:
+            job.stage = "checking"
+            self.checking.append(job)
+            job.task = asyncio.ensure_future(self.check(job))
+        await self.say(job.id, f"Queued: {job.stem}")
+
+    def line_up(self, job):
+        job.stage = "queued"
         self.pending.append(job)
         self.wake.set()
-        log.info("Queued: %s%s", job.stem, job.ext)
-        await self.say(job.id, f"Queued: {job.stem}")
+
+    async def check(self, job):
+        """Before downloading: do we know what it is, and is there no file for it yet?"""
+        try:
+            async with self.guarding(job):
+                try:
+                    await self.identify(job)
+                except (OSError, ValueError) as e:
+                    if len([a for a in self.apps if a.kind == job.kind]) != 1:
+                        raise Attention(f"Couldn't check your libraries ({e}). Try again when they're all running.") from e
+                    # Only one place it can go, so download now and match it afterwards
+                    log.info("Couldn't check the library for %s, downloading first", job.stem)
+                job.task = None
+                self.checking.remove(job)
+                self.line_up(job)
+        finally:
+            if job in self.checking:
+                self.checking.remove(job)
+
+    async def identify(self, job):
+        """Work out where it goes. Raises Ask when a person has to decide."""
+        for attempt in range(1, ATTEMPTS + 1):
+            try:
+                async with self.asking:
+                    match = await asyncio.to_thread(check, list(self.apps), job.stem, job.size)
+                break
+            except (OSError, ValueError) as e:       # includes connection and HTTP errors
+                log.info("Library check failed (%d): %s", attempt, e)
+                if attempt == ATTEMPTS:
+                    raise
+                await asyncio.sleep(20 * attempt)
+        job.choice = {"app": match.app.id, "ids": match.ids, "label": match.label, "how": match.how}
+
+    @asynccontextmanager
+    async def guarding(self, job):
+        """Whatever goes wrong with one video ends up in front of a person, and never stops the rest."""
+        try:
+            yield
+            return
+        except asyncio.CancelledError:
+            if not job.cancelled:
+                raise                                # Telegarr itself is stopping
+            log.info("Cancelled: %s", job.stem)
+            await self.say(job.id, f"Cancelled: {job.stem}")
+        except Attention as e:
+            await self.needs_attention(job, e)
+        except Exception as e:
+            log.exception("Unexpected error on %s", job.stem)
+            await self.needs_attention(job, f"Unexpected error: {e}")
+        self.close(job)
+
+    def close(self, job):
+        self.state.finish(job.id)
+        self.queued.discard(job.id)
 
     async def catch_up(self):
         msgs = await self.client.get_messages(self.channel, limit=500, min_id=self.state.d["baseline"])
@@ -232,40 +313,79 @@ class Drop:
         raise DownloadFailed(f"Download failed after {ATTEMPTS} tries. Forward it again to retry.")
 
     async def handle(self, job):
-        app = self.apps[job.app]
-        if not app:
-            raise Attention(f"This looks like {'a TV episode, but Sonarr' if job.tv else 'a movie, but Radarr'} "
-                            "isn't set up.")
+        if job.choice:
+            app = self.app(job.choice["app"])
+            if not job.choice.get("replace"):        # it may have got a file while this one waited
+                try:
+                    match = await asyncio.to_thread(describe, app, job.choice["ids"])
+                    refuse_replacing(match, size_text(job.size))
+                except (OSError, ValueError) as e:
+                    log.info("Couldn't check %s again: %s", app.name, e)
+        else:
+            app = next((a for a in self.apps if a.kind == job.kind), None)
+            if not app:
+                raise Attention(f"{KINDS[job.kind]} isn't set up.")
+        if not await self.place(job, app):
+            log.info("Message was deleted, dropping %s", job.stem)
+            return
+        if not job.choice:
+            job.stage = "importing"
+            try:
+                await self.identify(job)
+            except (OSError, ValueError) as e:
+                raise Attention(self.no_answer(app, e)) from e
+            app = self.app(job.choice["app"])
+            await self.place(job, app)
+        job.stage = "importing"                      # from here on it can't be cancelled
+        await self.say(job.id, f"Importing into {app.name}: {job.stem}")
+        await self.bring_in(job, app)
+
+    @staticmethod
+    def no_answer(app, e):
+        return (f"{app.name} didn't answer properly ({e}). The file is safe. "
+                "Use Try again, or forward the video again; it won't download twice.")
+
+    async def place(self, job, app):
+        """Get the video into this app's download folder. Returns False if the message is gone."""
         base = Path(app.local_dir)
         target = job.target(base)
         await self.wait_for_storage(base, job)
         if target.exists():
-            # Left from an earlier try (e.g. the movie wasn't in Radarr yet): just import it
+            # Left from an earlier try: just import it
             if target.stat().st_size != job.size:
                 raise Attention("A different file with this name is already waiting. "
                                 "Import or delete that one first.")
             log.info("Already downloaded, importing: %s", job.stem)
-        elif not await self.fetch(base, job, target):
-            log.info("Message was deleted, dropping %s", job.stem)
-            return
-        job.stage = "importing"                      # from here on it can't be cancelled
-        await self.say(job.id, f"Importing into {app.name}: {job.stem}")
-        func = import_episode if job.tv else import_movie
+            return True
+        for other in self.apps:                      # downloaded earlier, for another app
+            found = job.target(other.local_dir)
+            if other is not app and storage_ready(other.local_dir) and found.exists() and found.stat().st_size == job.size:
+                log.info("Moving %s to the folder for %s", job.stem, app.name)
+                job.stage = "importing"
+                await asyncio.to_thread(move_video, found, base, target)
+                return True
+        return await self.fetch(base, job, target)
+
+    async def bring_in(self, job, app):
+        c, target = job.choice, job.target(app.local_dir)
         for attempt in range(1, ATTEMPTS + 1):
             try:
-                label, how = await asyncio.to_thread(func, app, job.folder(base))
+                label = await asyncio.to_thread(import_video, app, job.folder(app.local_dir), c["ids"], c["how"],
+                                                c.get("replace") is True, c.get("picked") is True)
                 break
             except (OSError, ValueError) as e:       # includes connection and HTTP errors
                 log.info("%s request failed (%d): %s", app.name, attempt, e)
                 if attempt == ATTEMPTS:
-                    raise Attention(f"{app.name} didn't answer properly ({e}). The file is safe. "
-                                    "Forward the video again to retry; it won't download twice.")
+                    raise Attention(self.no_answer(app, e)) from e
                 await asyncio.sleep(30 * attempt)
-        await self.imported(job, app, label, how)
+            if storage_ready(app.local_dir) and not target.exists():
+                label = c["label"]                   # it did import, only the answer got lost
+                break
+        await self.imported(job, app, label, c["how"])
 
     async def imported(self, job, app, label, how):
         log.info("Imported [%s]: %s", app.name, label)
-        self.state.d["history"].insert(0, {"title": label, "app": app.name, "how": how,
+        self.state.d["history"].insert(0, {"title": label, "app": app.name, "kind": app.kind, "how": how,
                                            "file": job.stem + job.ext, "at": time.time()})
         # Earlier tries with the same file are settled too
         self.state.d["attention"] = {k: a for k, a in self.state.d["attention"].items()
@@ -275,21 +395,35 @@ class Drop:
         await self.say(job.id, f"Imported: {label}{note}")
         self.notifier.event("imported", "Imported", label, how, app.name)
 
+    def downloaded(self, stem, ext, size):
+        """Is the video already in one of our folders, from an earlier try?"""
+        job = Job(0, stem, ext, size)
+        for app in self.apps:
+            try:
+                if job.target(app.local_dir).stat().st_size == job.size:
+                    return True
+            except OSError:
+                pass
+        return False
+
     async def needs_attention(self, job, why):
         log.info("Needs attention: %s - %s", job.stem, why)
-        app = self.apps[job.app]
-        try:
-            have = bool(app) and await asyncio.to_thread(job.target(app.local_dir).exists)
-        except OSError:
-            have = False
+        failed = isinstance(why, DownloadFailed)
+        ask = why if isinstance(why, Ask) else None
+        data = dict(ask.data) if ask else {}
+        app_id = (data.get("match") or {}).get("app") or data.pop("app", None) or (job.choice or {}).get("app")
+        app = next((a for a in self.apps if a.id == app_id), None)
+        kind = app.kind if app else data.get("kind", job.kind)
+        have = await asyncio.to_thread(self.downloaded, job.stem, job.ext, job.size)
         self.state.d["attention"][str(job.id)] = {
-            "stem": job.stem, "ext": job.ext, "size": job.size, "app": job.app, "why": str(why),
-            "downloaded": have, "at": time.time()}
+            **data, "stem": job.stem, "ext": job.ext, "size": job.size, "app": app_id, "kind": kind, "why": str(why),
+            "reason": ask.reason if ask else "failed" if failed else "unclear", "downloaded": have, "at": time.time()}
         self.state.save()
         await self.say(job.id, f"Needs attention: {job.stem}\n{why}")
-        failed = isinstance(why, DownloadFailed)
-        self.notifier.event("failed" if failed else "attention", "Download failed" if failed else "Needs attention",
-                            job.stem + job.ext, str(why), job.app)
+        title = "Download failed" if failed else {"have": "You already have this", "missing": "Not in your library",
+                                                  "where": "Where should this go?"}.get(ask and ask.reason, "Needs attention")
+        self.notifier.event("failed" if failed else "attention", title, job.stem + job.ext, str(why),
+                            app.name if app else KINDS[kind])
 
     async def worker(self):
         while True:
@@ -297,24 +431,14 @@ class Drop:
                 self.wake.clear()
                 await self.wake.wait()
             job = self.active = self.pending.pop(0)
-            self.task = asyncio.ensure_future(self.handle(job))
+            job.task = asyncio.ensure_future(self.handle(job))
             try:
-                await self.task
-            except asyncio.CancelledError:
-                if not job.cancelled:
-                    raise                            # Telegarr itself is stopping
-                log.info("Cancelled: %s", job.stem)
-                await self.say(job.id, f"Cancelled: {job.stem}")
-            except Attention as e:
-                await self.needs_attention(job, e)
-            except Exception as e:
-                log.exception("Unexpected error on %s", job.stem)
-                await self.needs_attention(job, f"Unexpected error: {e}")
+                async with self.guarding(job):
+                    await job.task
+                    self.close(job)
             finally:
-                self.active = self.task = None
-            self.state.finish(job.id)
-            self.queued.discard(job.id)
-            await asyncio.to_thread(tidy, [a.local_dir for a in self.apps.values() if a])
+                self.active = None
+            await asyncio.to_thread(tidy, [a.local_dir for a in self.apps])
 
     # ------------------------------------------------ asked for in the web UI
 
@@ -327,13 +451,13 @@ class Drop:
                 self.state.finish(mid)
                 self.queued.discard(mid)
                 return
-        job = self.active
+        job = next((j for j in self.checking if j.id == mid), self.active)
         if not job or job.id != mid:
             raise Refused("That video isn't in the queue any more.")
         if job.stage == "importing":
             raise Refused("It's already being imported, so it can't be cancelled.")
         job.cancelled = True
-        self.task.cancel()
+        job.task.cancel()
 
     def entry(self, mid):
         a = self.state.d["attention"].get(str(mid))
@@ -341,15 +465,21 @@ class Drop:
             raise Refused("That video is no longer waiting.")
         if mid in self.busy:
             raise Refused("It's already being imported.")
-        return a
-
-    async def retry(self, mid):
-        a = self.entry(mid)
         if mid in self.queued:
             raise Refused("It's already in the queue.")
+        return a
+
+    def again(self, mid):
+        """Take it out of the list of waiting videos, back to the queue."""
         del self.state.d["attention"][str(mid)]
         self.state.d["done"] = [i for i in self.state.d["done"] if i != mid]
         self.state.save()
+
+    async def retry(self, mid):
+        a = self.entry(mid)
+        self.again(mid)
+        for app in self.apps:
+            app.forget()                             # it may have been added a moment ago
         await self.add(Job(mid, a["stem"], a["ext"], a["size"]))
 
     def dismiss(self, mid):
@@ -359,56 +489,65 @@ class Drop:
         self.state.save()
         log.info("Dismissed: %s", a["stem"])
 
-    async def pick(self, mid, ids, replace=False):
-        """Import a waiting video as what the person chose. Raises HasFile unless they agreed."""
+    async def pick(self, mid, app_id, ids, replace=False):
+        """Take a waiting video as what the person chose. Raises Ask unless they agreed to replace a file."""
         a = self.entry(mid)
-        app = self.apps[a["app"]]
-        if not app:
-            raise Refused(f"{a['app']} isn't set up.")
-        job = Job(mid, a["stem"], a["ext"], a["size"])
         self.busy.add(mid)
         try:
-            if not await asyncio.to_thread(job.target(app.local_dir).exists):
-                raise Refused("The downloaded file isn't there. Use Try again to download it.")
-            path = f"movie/{ids[0]}" if a["app"] == "Radarr" else f"episode/{ids[1]}"
-            if not replace and (await asyncio.to_thread(app.call, "GET", path)).get("hasFile"):
-                raise HasFile("There's already a file for this.")
+            app = self.app(app_id)
+            match = await asyncio.to_thread(describe, app, ids)
+            if not replace:
+                refuse_replacing(match, size_text(a["size"]))
+            here = await asyncio.to_thread(self.downloaded, a["stem"], a["ext"], a["size"])
         except BaseException:
             self.busy.discard(mid)
             raise
-        func = pick_movie if a["app"] == "Radarr" else pick_episode
-        t = asyncio.ensure_future(self.finish_pick(job, app, func, ids))
-        self.background.add(t)
-        t.add_done_callback(self.background.discard)
+        choice = {"app": app.id, "ids": match.ids, "label": match.label, "how": "You picked it",
+                  "picked": True, "replace": replace is True}
+        job = Job(mid, a["stem"], a["ext"], a["size"], choice)
+        if here:                                     # no need to wait for the queue
+            t = asyncio.ensure_future(self.finish_pick(job, app))
+            self.background.add(t)
+            t.add_done_callback(self.background.discard)
+            return match.label, False
+        self.busy.discard(mid)
+        self.state.d["choices"][str(mid)] = choice   # still known after a restart
+        self.again(mid)
+        await self.add(job)
+        return match.label, True
 
-    async def finish_pick(self, job, app, func, ids):
+    async def finish_pick(self, job, app):
         try:
-            label, how = await asyncio.to_thread(func, app, job.folder(app.local_dir), *ids)
-            await self.imported(job, app, label, how)
-            self.state.finish(job.id)
-        except Exception as e:
-            if not isinstance(e, (Attention, OSError, ValueError)):
-                log.exception("Unexpected error on %s", job.stem)
-            await self.needs_attention(job, e)
+            async with self.guarding(job):
+                try:
+                    if not await self.place(job, app):
+                        raise Attention("The video is gone, both here and in Telegram.")
+                except OSError as e:
+                    raise Attention(f"Couldn't move the file: {e}") from e
+                await self.bring_in(job, app)
+                self.close(job)
         finally:
             self.busy.discard(job.id)
 
     def view(self):
-        waiting = [{"id": int(k), "name": a["stem"] + a["ext"], "app": a["app"], "why": a["why"],
+        names = {a.id: a.name for a in self.apps}
+
+        def show(job):
+            return job.view(names.get((job.choice or {}).get("app")))
+        waiting = [{"id": int(k), "name": a["stem"] + a["ext"], "app": a["app"] if a["app"] in names else None,
+                    "kind": a["kind"], "why": a["why"], "reason": a["reason"], "match": a.get("match"),
+                    "options": a.get("options"), "new": a.get("new") or size_text(a["size"] or 0),
                     "downloaded": a["downloaded"], "at": a["at"], "busy": int(k) in self.busy,
                     "guess": guess_title(a["stem"])}
                    for k, a in self.state.d["attention"].items()]
-        return {"active": self.active.view() if self.active else None,
-                "queue": [j.view() for j in self.pending],
+        return {"active": show(self.active) if self.active else None,
+                "queue": [show(j) for j in self.pending + self.checking],
                 "attention": sorted(waiting, key=lambda a: -a["at"]),
                 "history": self.state.d["history"]}
 
 
-def make_arr(cfg, name):
-    k = name.lower()
-    if not cfg.get(f"{k}_url"):
-        return None
-    return Arr(name, cfg[f"{k}_url"], cfg[f"{k}_key"], cfg[f"{k}_local_dir"], cfg.get(f"{k}_app_dir"))
+def make_apps(cfg):
+    return [Arr(a["name"], a["url"], a["key"], a["local_dir"], a["app_dir"], a["kind"], a["id"]) for a in app_list(cfg)]
 
 
 async def connect(cfg):
@@ -424,8 +563,7 @@ async def connect(cfg):
     except BaseException:
         await client.disconnect()
         raise
-    drop = Drop(client, channel, make_arr(cfg, "Radarr"), make_arr(cfg, "Sonarr"),
-                cfg.get("min_free_gb", 20), Notifier(cfg))
+    drop = Drop(client, channel, make_apps(cfg), cfg.get("min_free_gb", 20), Notifier(cfg))
     cfg["channel"] = channel.title               # it may have been renamed in Telegram
     # First start: ignore everything already in the channel
     latest = await client.get_messages(channel, limit=1)
@@ -437,8 +575,8 @@ async def connect(cfg):
 
     await drop.catch_up()
     log.info('Telegarr %s watching "%s"', __version__, cfg["channel"])
-    for app in drop.apps.values():
-        if app and not storage_ready(app.local_dir):
+    for app in drop.apps:
+        if not storage_ready(app.local_dir):
             log.info("Warning: %s is not available right now", app.local_dir)
     return drop
 

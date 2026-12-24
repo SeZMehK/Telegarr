@@ -2,8 +2,9 @@
 import asyncio
 import logging
 import re
+import secrets
 import shutil
-import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -11,10 +12,12 @@ from aiohttp import web
 from telethon import utils
 
 from . import __version__, notify
-from .arr import Arr, HasFile, app_sees_folder, check_app, ep_label, search
+from .arr import KINDS, Arr, Ask, Attention, app_sees_folder, check_app, ep_label
 from .auth import SESSION_DAYS, Sessions, check_password
-from .config import CONFIG, write_private
-from .service import Refused, make_arr
+from .config import CONFIG, app_list, set_apps, write_private
+from .importing import add_title, choices, episodes_after_adding, lookup
+from .matching import parse, pick_episodes, search
+from .service import Refused, make_apps
 from .signin import SignIn, SignInError, choose, open_socket, save_channel
 from .storage import prepare_folder, storage_ready
 from .telegram import own_channels
@@ -45,9 +48,9 @@ async def guard(request, handler):
         response = await handler(request)
     except web.HTTPException as e:
         response = e if e.status < 400 else bad(e.reason, e.status)
-    except HasFile as e:
-        response = bad(str(e), 409, replace=True)
-    except (Refused, SignInError) as e:
+    except Ask as e:                         # only when a file would be replaced
+        response = bad(str(e), 409, **e.data)
+    except (Refused, SignInError, Attention) as e:
         response = bad(str(e))
     except (KeyError, TypeError, ValueError) as e:
         log.info("Bad request to %s: %r", request.path, e)
@@ -77,7 +80,6 @@ class UI:
         self.signin, self.account = SignIn(cfg), None
         self.sessions = Sessions()
         self.login_lock = asyncio.Lock()   # one password check at a time: they are slow on purpose
-        self.cache = {}
 
     @property
     def drop(self):
@@ -87,14 +89,15 @@ class UI:
 
     @property
     def apps(self):
-        return self.running.apps if self.running else {n: make_arr(self.cfg, n) for n in ("Radarr", "Sonarr")}
+        return self.running.apps if self.running else make_apps(self.cfg)
 
     def routes(self):
         return [web.post("/api/login", self.login), web.post("/api/logout", self.logout),
                 web.get("/api/state", self.state), web.get("/api/system", self.system),
                 web.get("/api/latest", self.latest),
                 web.get("/api/settings", self.settings), web.post("/api/settings", self.save_settings),
-                web.post("/api/settings/test", self.test_settings),
+                web.post("/api/apps", self.save_app), web.post("/api/apps/test", self.test_app),
+                web.post("/api/apps/delete", self.delete_app),
                 web.get("/api/connect", self.connect), web.post("/api/connect", self.save_connect),
                 web.post("/api/connect/test", self.test_connect),
                 web.get("/api/telegram", self.telegram), web.post("/api/telegram/start", self.telegram_start),
@@ -104,8 +107,9 @@ class UI:
                 web.post("/api/telegram/channel", self.telegram_channel),
                 web.post("/api/cancel", self.cancel), web.post("/api/retry", self.retry),
                 web.post("/api/dismiss", self.dismiss), web.post("/api/pick", self.pick),
-                web.get("/api/movies", self.movies), web.get("/api/shows", self.shows),
-                web.get("/api/episodes", self.episodes),
+                web.get("/api/library", self.library), web.get("/api/episodes", self.episodes),
+                web.get("/api/lookup", self.lookup), web.get("/api/choices", self.choices),
+                web.post("/api/add", self.add),
                 web.get("/", self.page), web.static("/static", STATIC)]
 
     async def page(self, request):
@@ -138,7 +142,8 @@ class UI:
 
     async def state(self, request):
         view = self.running.view() if self.running else {"active": None, "queue": [], "attention": [], "history": []}
-        return web.json_response({**view, "channel": self.cfg.get("channel") or "", "version": __version__,
+        return web.json_response({**view, "apps": [{"id": a.id, "name": a.name, "kind": a.kind} for a in self.apps],
+                                  "channel": self.cfg.get("channel") or "", "version": __version__,
                                   "problem": self.problem,
                                   "connected": bool(self.running) and self.running.client.is_connected()})
 
@@ -156,57 +161,90 @@ class UI:
 
     async def pick(self, request):
         b = await body(request)
-        ids = (int(b["movie"]),) if "movie" in b else (int(b["show"]), int(b["episode"]))
-        want = "Radarr" if "movie" in b else "Sonarr"
-        if self.drop.entry(int(b["id"]))["app"] != want:
-            raise Refused(f"That video isn't for {want}.")
-        await self.drop.pick(int(b["id"]), ids, replace=b.get("replace") is True)
-        return web.json_response({"ok": True})
+        ids = {"movie": int(b["movie"])} if "movie" in b else {
+            "show": int(b["show"]), "episodes": [int(e) for e in b["episodes"]]}
+        app = self.app(b["app"])
+        if (app.kind == "radarr") != ("movie" in ids):
+            raise ValueError("app")
+        label, queued = await self.drop.pick(int(b["id"]), app.id, ids, replace=b.get("replace") is True)
+        return web.json_response({"label": label, "queued": queued})
 
     # ---------------- library
 
-    async def library(self, name, path):
-        """The full list is slow to fetch, so keep it for a minute."""
-        app = self.apps[name]
+    def app(self, app_id):
+        app = next((a for a in self.apps if a.id == app_id), None)
         if not app:
-            raise Refused(f"{name} isn't set up.")
-        at, url, items = self.cache.get(path, (0, None, None))
-        if time.monotonic() - at > 60 or url != app.url or items is None:
-            items = await asyncio.to_thread(app.call, "GET", path)
-            self.cache[path] = (time.monotonic(), app.url, items)
-        return items
+            raise Refused("That Radarr or Sonarr isn't set up any more.")
+        return app
 
-    async def movies(self, request):
-        found = await asyncio.to_thread(search, await self.library("Radarr", "movie"), request.query.get("q", "")[:200])
-        return web.json_response([{"id": m["id"], "title": m["title"], "year": m.get("year"),
-                                   "has_file": bool(m.get("hasFile"))} for m in found])
-
-    async def shows(self, request):
-        found = await asyncio.to_thread(search, await self.library("Sonarr", "series"), request.query.get("q", "")[:200])
-        return web.json_response([{"id": s["id"], "title": s["title"], "year": s.get("year")} for s in found])
+    async def library(self, request):
+        app = self.app(request.query["app"])
+        found = await asyncio.to_thread(lambda: search(app.library(), request.query.get("q", "")[:200]))
+        return web.json_response([{"id": x["id"], "title": x["title"], "year": x.get("year"),
+                                   "has_file": bool(x.get("hasFile"))} for x in found])
 
     async def episodes(self, request):
-        app = self.apps["Sonarr"]
-        if not app:
-            raise Refused("Sonarr isn't set up.")
+        app = self.app(request.query["app"])
         eps = await asyncio.to_thread(app.call, "GET", f"episode?seriesId={int(request.query['show'])}")
         eps.sort(key=lambda e: (e["seasonNumber"], e["episodeNumber"]), reverse=True)
         return web.json_response([{"id": e["id"], "label": ep_label([e]), "title": e.get("title") or "",
                                    "aired": e.get("airDate") or "", "has_file": bool(e.get("hasFile"))} for e in eps])
 
+    async def lookup(self, request):
+        """Titles that aren't in the library yet."""
+        text = request.query.get("q", "").strip()[:200]
+        return web.json_response(await asyncio.to_thread(lookup, self.app(request.query["app"]), text) if text else [])
+
+    async def choices(self, request):
+        return web.json_response(await asyncio.to_thread(choices, self.app(request.query["app"])))
+
+    async def add(self, request):
+        """Add a missing title, then take the waiting video as that title."""
+        b = await body(request)
+        mid, app = int(b["id"]), self.app(b["app"])
+        stem = self.drop.entry(mid)["stem"]
+        new = await asyncio.to_thread(add_title, app, int(b["key"]), str(b["folder"]), int(b["profile"]),
+                                      str(b.get("monitor") or "none"), str(b.get("series_type") or "standard"))
+        log.info("Added to %s: %s", app.name, str(b.get("title") or "")[:200])
+        if app.kind == "radarr":
+            ids = {"movie": new}
+        else:
+            eps = await asyncio.to_thread(episodes_after_adding, app, new)
+            mine = pick_episodes(eps, (await asyncio.to_thread(parse, app, stem)).get("parsedEpisodeInfo"))
+            if not mine:                             # it's in the library now, but which episode is this?
+                return web.json_response({"show": new, "ready": bool(eps)})
+            ids = {"show": new, "episodes": [e["id"] for e in mine]}
+        label, queued = await self.drop.pick(mid, app.id, ids)
+        return web.json_response({"label": label, "queued": queued})
+
     # ---------------- settings
 
     async def settings(self, request):
-        out = {"min_free_gb": self.cfg.get("min_free_gb", 20)}
-        for k in ("radarr", "sonarr"):
-            out[k] = {"on": bool(self.cfg.get(f"{k}_url")), "url": self.cfg.get(f"{k}_url") or "",
-                      "has_key": bool(self.cfg.get(f"{k}_key")),      # the key itself never leaves
-                      "local_dir": self.cfg.get(f"{k}_local_dir") or "", "app_dir": self.cfg.get(f"{k}_app_dir") or ""}
-        return web.json_response(out)
+        return web.json_response({"min_free_gb": self.cfg.get("min_free_gb", 20), "apps": [
+            {**{k: a[k] for k in ("id", "name", "kind", "url", "local_dir", "app_dir")},
+             "has_key": bool(a["key"])} for a in app_list(self.cfg)]})      # the key itself never leaves
 
-    async def try_app(self, name, s):
-        """Check the settings for one app. Returns (Arr, message) or raises Refused."""
-        k = name.lower()
+    def store(self, new):
+        write_private(CONFIG, new)
+        self.cfg.clear()
+        self.cfg.update(new)
+        if self.running:
+            self.running.apps = make_apps(new)
+            self.running.min_free = new.get("min_free_gb", 20) * 1024**3
+        log.info("Settings saved in the web UI")
+
+    async def try_app(self, s):
+        """Check the settings for one app. Returns (its settings, message) or raises Refused."""
+        apps = app_list(self.cfg)
+        old = next((a for a in apps if a["id"] == s["id"]), None) if s.get("id") else None
+        if s.get("id") and not old:
+            raise Refused("That Radarr or Sonarr isn't set up any more.")
+        kind = old["kind"] if old else s["kind"]
+        if kind not in KINDS:
+            raise ValueError("kind")
+        name = " ".join(str(s.get("name") or "").split())[:40] or KINDS[kind]
+        if any(a["name"].lower() == name.lower() for a in apps if a is not old):
+            raise Refused(f"You already have one called {name}. Give this one another name.")
         url = str(s.get("url") or "").strip().rstrip("/")
         if "://" not in url:
             url = "http://" + url
@@ -215,11 +253,11 @@ class UI:
         key = str(s.get("key") or "").strip()
         if not key:
             # Never send the saved key to a new address
-            if url != self.cfg.get(f"{k}_url") or not self.cfg.get(f"{k}_key"):
+            if not old or url != old["url"] or not old["key"]:
                 raise Refused(f"{name}: enter the API key too, because the address is new.")
-            key = self.cfg[f"{k}_key"]
+            key = old["key"]
         local = str(s.get("local_dir") or "").strip().rstrip("/")
-        app = Arr(name, url, key, local, str(s.get("app_dir") or "").strip().rstrip("/"))
+        app = Arr(name, url, key, local, str(s.get("app_dir") or "").strip().rstrip("/"), kind)
         try:
             version = await asyncio.to_thread(check_app, app)
         except ValueError as e:
@@ -230,40 +268,41 @@ class UI:
         sees = await asyncio.to_thread(app_sees_folder, app)
         if sees is False:
             raise Refused(f"{name} {version} is connected, but it doesn't see {app.app_dir}.")
-        return app, f"{name} {version} is connected" + (" and sees the folder." if sees else ".")
+        new = {"id": old["id"] if old else f"{kind}-{secrets.token_hex(4)}", "name": name, "kind": kind, "url": app.url,
+               "key": key, "local_dir": app.local_dir, "app_dir": app.app_dir}
+        return new, f"{name} {version} is connected" + (" and sees the folder." if sees else ".")
 
-    async def test_settings(self, request):
-        b = await body(request)
-        if b["app"] not in ("Radarr", "Sonarr"):
-            raise ValueError("app")
-        _, message = await self.try_app(b["app"], b)
+    async def test_app(self, request):
+        _, message = await self.try_app(await body(request))
         return web.json_response({"message": message})
 
+    async def save_app(self, request):
+        new, message = await self.try_app(await body(request))
+        cfg, apps = dict(self.cfg), app_list(self.cfg)
+        known = any(a["id"] == new["id"] for a in apps)
+        set_apps(cfg, [new if a["id"] == new["id"] else a for a in apps] if known else [*apps, new])
+        self.store(cfg)
+        return web.json_response({"message": f"Saved. {message}"})
+
+    async def delete_app(self, request):
+        app_id = (await body(request))["id"]
+        apps = app_list(self.cfg)
+        left = [a for a in apps if a["id"] != app_id]
+        if len(left) == len(apps):
+            raise Refused("That one is already removed.")
+        d = self.running
+        if d and (d.busy or any((j.choice or {}).get("app", app_id) == app_id for j in [d.active, *d.pending] if j)):
+            raise Refused("Videos are still on their way to it. Wait for them, or cancel them first.")
+        cfg = dict(self.cfg)
+        set_apps(cfg, left)
+        self.store(cfg)
+        return web.json_response({"ok": True})
+
     async def save_settings(self, request):
-        b = await body(request)
-        new, free = dict(self.cfg), int(b["min_free_gb"])
+        free = int((await body(request))["min_free_gb"])
         if not 0 <= free <= 100000:
             raise Refused("Free space to keep must be 0 or more.")
-        new["min_free_gb"] = free
-        for name in ("Radarr", "Sonarr"):
-            k, s = name.lower(), b[name.lower()]
-            if s.get("on"):
-                app, _ = await self.try_app(name, s)
-                new.update({f"{k}_url": app.url, f"{k}_key": app.key,
-                            f"{k}_local_dir": app.local_dir, f"{k}_app_dir": app.app_dir})
-            else:
-                for f in ("url", "key", "local_dir", "app_dir"):
-                    new.pop(f"{k}_{f}", None)
-        if not (new.get("radarr_url") or new.get("sonarr_url")):
-            raise Refused("Telegarr needs at least one of Radarr or Sonarr.")
-        write_private(CONFIG, new)
-        self.cfg.clear()
-        self.cfg.update(new)
-        if self.running:
-            self.running.apps = {n: make_arr(new, n) for n in ("Radarr", "Sonarr")}
-            self.running.min_free = free * 1024**3
-        self.cache.clear()
-        log.info("Settings saved in the web UI")
+        self.store({**self.cfg, "min_free_gb": free})
         return web.json_response({"ok": True})
 
     # ---------------- Telegram
@@ -404,10 +443,10 @@ class UI:
         min_free = self.cfg.get("min_free_gb", 20) * 1024**3
         checks = [{"name": "Telegram", "ok": ok,
                    "detail": "Signed in, channel found" if ok else self.problem or "Not connected, trying again"}]
-        for name, app in self.apps.items():
-            if not app:
-                checks.append({"name": name, "ok": None, "detail": "Not set up"})
-                continue
+        if not self.apps:
+            checks.append({"name": "Radarr and Sonarr", "ok": False, "detail": "Add one under Settings > Apps"})
+        for app in self.apps:
+            name = app.name
             try:
                 detail, ok = f"Version {await asyncio.to_thread(check_app, app)}", True
             except ValueError as e:
@@ -423,14 +462,15 @@ class UI:
         return web.json_response({"version": __version__, "checks": checks, "log": list(self.buffer.lines)})
 
     async def latest(self, request):
-        return web.json_response({"latest": await asyncio.to_thread(latest_version)})
+        found, why = await asyncio.to_thread(latest_version)
+        return web.json_response({"latest": found, "why": why})
 
 
 UI_KEY = web.AppKey("ui", UI)
 
 
 def latest_version():
-    """The newest version on GitHub, or None if it can't be read (as with a private repository)."""
+    """(the newest version on GitHub, None), or (None, why it couldn't be read)."""
     try:
         repo = REPO_FILE.read_text()
     except OSError:
@@ -440,9 +480,12 @@ def latest_version():
     try:
         with urllib.request.urlopen(f"https://raw.githubusercontent.com/{name}/main/VERSION", timeout=10) as r:
             found = r.read(50).decode().strip()
-        return found if re.fullmatch(r"\d+\.\d+\.\d+", found) else None
+        return (found, None) if re.fullmatch(r"\d+\.\d+\.\d+", found) else (None, "GitHub's answer made no sense.")
+    except urllib.error.HTTPError as e:
+        # GitHub doesn't tell a private repository from one that doesn't exist
+        return None, "This page can't look inside a private GitHub repository." if e.code == 404 else f"GitHub answered with error {e.code}."
     except (OSError, ValueError):
-        return None
+        return None, "Couldn't reach GitHub."
 
 
 def make_app(drop, cfg, buffer, restart=None, problem=""):

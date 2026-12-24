@@ -1,5 +1,6 @@
 """The download folders: preparing them, checking they are really there, tidying up."""
 import os
+import shutil
 import time
 from pathlib import Path
 
@@ -51,3 +52,20 @@ def tidy(bases):
                         os.rmdir(root)
             except OSError:
                 pass
+
+
+def move_video(source, base, target):
+    """Move a finished download to another app's folder, which can be on another disk."""
+    part = Path(base) / INCOMING / f"move-{target.name}"[-200:]
+    try:
+        shutil.move(source, part)
+        target.parent.mkdir(exist_ok=True)
+        part.rename(target)
+    except OSError:
+        if not source.exists() and part.exists():
+            shutil.move(part, source)
+        raise
+    try:
+        source.parent.rmdir()
+    except OSError:
+        pass

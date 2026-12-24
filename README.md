@@ -28,27 +28,37 @@ Each video gets one reply that updates as it goes:
 | `Downloading 40% of 2.10 GB` | Updated about once a minute. |
 | `Waiting for the storage` | Your share isn't mounted. It continues when the share is back. |
 | `Imported: Title (2024)` | Radarr or Sonarr moved it into your library. |
-| `Needs attention` | It says why, and the downloaded file is kept. |
-
-If a movie or show wasn't in Radarr or Sonarr yet, add it and forward the video again. It imports
-without downloading twice.
+| `Needs attention` | It needs a decision from you, and says why. |
 
 ## How it matches
 
-1. A file name with an episode number or air date goes to Sonarr. Everything else goes to Radarr.
-2. If the app recognises the name, Telegarr imports exactly that match, as long as the app accepts it.
+Telegarr checks your libraries **before** it downloads anything:
+
+1. A file name with an episode number or air date is for Sonarr. Everything else is for Radarr.
+   Anime names like `[Group] Show - 05` work too, for shows that Sonarr has as anime.
+2. If the name matches a title exactly, that's the one.
 3. If not, Telegarr looks for one clear close-spelling match in your library (85% alike, and the same
    year for movies).
-4. Anything uncertain waits under **Needs attention**, where you can pick the right title yourself.
+4. If you have several Radarrs or Sonarrs, it goes to the one that has the title.
+
+Then it downloads and imports. These wait under **Needs attention** in the web UI instead:
+
+- **You already have it.** You see both copies side by side, and can replace yours or keep it.
+- **It isn't in your library.** Add it right there: pick the title, folder and quality profile. Telegarr
+  never makes Radarr or Sonarr search for it.
+- **Two of your apps have it.** Choose where it goes.
+- **It isn't clear what it is.** Pick the right title yourself.
 
 **Automatic imports never replace a file you already have**, not even with a better one. Only you can
 do that, in the web UI, after a warning.
+
+If your only Radarr or Sonarr doesn't answer, the video is downloaded first and matched afterwards.
 
 Videos without a file name use the first line of their caption.
 
 ## Before you start
 
-- Radarr (v3 API) and/or Sonarr (v3 API), with the movies and shows already added
+- Radarr (v3 API) and/or Sonarr (v3 API). You can use several of each
 - A folder that both Telegarr and Radarr/Sonarr can read and write
 - A **private channel** in Telegram, created by you, with no other admins. Telegarr can make one for you.
   A group won't work.
@@ -75,7 +85,7 @@ pct exec <ID> -- telegarr password
 ```
 
 Open the address it shows, and finish under **Settings**: **Telegram** (scan a QR code with your phone and
-pick a channel) and **Apps** (Radarr and Sonarr). To do it all in the terminal, run `telegarr setup` instead.
+pick a channel) and **Apps** (add your Radarr and Sonarr). To do it all in the terminal, run `telegarr setup` instead.
 
 ## Install on any Debian 12 or 13 machine
 
@@ -148,6 +158,8 @@ Home Assistant says yes to any webhook ID, so a passed test only counts once you
 - **Folders:** give Telegarr its own folders, such as `Telegarr/Movies` and `Telegarr/TV`, not your
   library folders. Setup leaves a small `.telegarr-storage` file in each. That's how Telegarr knows
   the share is really mounted, so don't delete it.
+- **Several Radarrs or Sonarrs:** add them under **Settings > Apps**, and give each one its own download
+  folder. `telegarr setup` in the terminal only handles the first of each.
 - **Different paths:** if Radarr or Sonarr sees the same folder at another path, setup asks for it.
 - **Protected channels:** Telegram doesn't allow forwarding from channels that restrict saving.
 - **Free space:** downloads stop when less than 20 GB would be left. You can change that under
