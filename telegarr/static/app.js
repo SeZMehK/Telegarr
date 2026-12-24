@@ -107,7 +107,7 @@ function draw() {
   if (!(page in views)) return;
   const a = state.active;
   const now = JSON.stringify([page, filter, page === "history" ? state.history : [state.attention, state.apps],
-                              page === "activity" && [a && [a.id, a.stage], state.queue, state.problem]]);
+                              page === "activity" && [a && [a.id, a.stage, a.label], state.queue, state.problem, state.held, state.hours]]);
   if (now !== shown) { shown = now; views[page](); }
   if (page === "activity" && a) moving(a);
 }
@@ -131,12 +131,20 @@ function activity() {
     state.problem && h("div", {class: "panel alert"}, h("div", {class: "row"}, h("span", {class: "warn"}, state.problem),
       h("button", {class: "amber", type: "button", onclick: () => { tab = "telegram"; open("settings"); }}, "Set up Telegram"))),
     a && active(a, cancel(a)),
-    h("h2", {}, a ? "Up next" : "Queue"),
+    h("div", {class: "row"}, h("h2", {}, a ? "Up next" : "Queue"),
+      (a || state.queue.length > 0 || state.held === "paused") && h("button", {type: "button", onclick: () => act(() => api("pause", {on: state.held !== "paused"}))},
+        state.held === "paused" ? "Resume downloads" : "Pause downloads")),
+    state.held === "paused" && h("p", {class: "warn"}, "Paused. Videos you forward still line up here."),
+    state.held === "hours" && state.queue.length > 0 && h("p", {class: "warn"}, `New downloads start at ${state.hours.from}. Use “Now” for one that can't wait.`),
     state.queue.length ? h("div", {class: "box"}, h("table", {},
       h("thead", {}, h("tr", {}, ["Video", "Goes to", "Size", ""].map((t) => h("th", {scope: "col"}, t)))),
-      h("tbody", {}, state.queue.map((q) => h("tr", {}, h("th", {scope: "row"}, q.name, q.label && h("div", {class: "soft"}, q.label)),
+      h("tbody", {}, state.queue.map((q, i) => h("tr", {}, h("th", {scope: "row"}, q.name, q.label && h("div", {class: "soft"}, q.label)),
         h("td", {}, q.stage === "checking" ? h("span", {class: "soft"}, "Checking your library…") : q.app),
         h("td", {}, size(q.size)), h("td", {class: "end"},
+          state.held === "hours" && !q.now && h("button", {class: "plain", type: "button", "aria-label": "Download now: " + q.name,
+            onclick: () => act(() => api("top", {id: q.id, now: true}))}, "Now"),
+          i > 0 && h("button", {class: "plain", type: "button", "aria-label": "Move to the top: " + q.name,
+            onclick: () => act(() => api("top", {id: q.id}))}, "To top"),
           h("button", {class: "plain", type: "button", "aria-label": "Remove " + q.name, onclick: cancel(q)}, "Remove")))))))
       : h("p", {class: "empty"}, "Nothing waiting. Forward a video to your channel and it shows up here."),
     n > 0 && h("div", {class: "panel alert"}, h("div", {class: "row"},
@@ -155,11 +163,12 @@ function moving(a) {
   const pct = a.size ? Math.min(100, Math.floor(a.got * 100 / a.size)) : 0;
   const text = document.getElementById("rate"), label = document.getElementById("pct");
   if (a.stage !== "downloading" || !text || !label) return;
-  label.textContent = `Downloading ${pct}%`;
+  const paused = state.held === "paused";
+  label.textContent = paused ? `Paused at ${pct}%` : `Downloading ${pct}%`;
   label.previousSibling.firstChild.style.width = pct + "%";
   const speed = a.speed === null ? "Measuring the speed…" : a.speed < 1024 ? "No data coming in right now"
     : a.speed >= 2 ** 20 ? (a.speed / 2 ** 20).toFixed(1) + " MB/s" : Math.round(a.speed / 1024) + " KB/s";
-  text.textContent = [`${size(a.got)} of ${size(a.size)}`, speed, a.eta !== null && lasts(a.eta)].filter(Boolean).join("  ·  ");
+  text.textContent = [`${size(a.got)} of ${size(a.size)}`, !paused && speed, !paused && a.eta !== null && lasts(a.eta)].filter(Boolean).join("  ·  ");
 }
 
 function active(a, cancel) {
@@ -199,45 +208,73 @@ const has = (x) => x.has_file ? "Already has a file" : "No file yet";
 function attention() {
   if (picker && !state.attention.some((a) => a.id === picker.id && !a.busy)) picker = null;
   if (!state.attention.length) return body(h("p", {class: "empty"}, "All clear. Videos that need a decision from you wait here."));
-  body(state.attention.map(card));
+  const cards = new Map();          // episodes of one show that need the same answer share a card
+  for (const a of state.attention) {
+    const key = a.group && !a.busy && !apart.has(a.group) ? a.group : a.id;
+    cards.set(key, [...(cards.get(key) || []), a]);
+  }
+  body([...cards.values()].map(card));
   if (picker) drawPicker();
 }
 
-function card(a) {
-  const open_ = picker && picker.id === a.id ? picker : null;
+const apart = new Set();            // groups a person chose to handle one by one
+
+function card(list) {
+  const a = list[0], ids = list.map((x) => x.id), n = ids.length;
+  const open_ = picker && ids.includes(picker.id) ? picker : null;
+  if (open_) open_.ids = ids;
   const home = appOf(a.app) || state.apps.find((x) => x.kind === a.kind) || state.apps[0];
   const same = (mode) => open_ && open_.mode === mode;
   const button = (label, mode, style) => home && h("button", {class: style, type: "button", "aria-expanded": String(!!same(mode)),
-    onclick: () => { picker = same(mode) ? null : panel(a, home.id, mode); attention(); }}, same(mode) ? "Close" : label);
+    onclick: () => { picker = same(mode) ? null : panel(a, home.id, mode, ids); attention(); }}, same(mode) ? "Close" : label);
   const have = a.reason === "have" && a.match, first = a.reason === "missing" ? "add" : "pick";
   return h("section", {class: "panel"},
-    h("div", {}, h("div", {class: "name"}, a.name), h("div", {class: "warn"}, a.why)),
+    h("div", {}, h("div", {class: "name"}, n > 1 ? `${a.guess}: ${n} episodes` : a.name), h("div", {class: "warn"}, a.why)),
+    n > 1 && h("details", {open: opened.has(a.group), ontoggle: (e) => { opened[e.currentTarget.open ? "add" : "delete"](a.group); }},
+      h("summary", {}, "Show the files"), h("ul", {}, [...list].reverse().map((x) => h("li", {}, x.name)))),
+    a.found && h("div", {class: "good"}, a.found.title + (a.found.year ? ` (${a.found.year})` : "") +
+      (a.found.in_library ? " is in your library now. Press Try again." : " can be added now.")),
+    a.watch && h("div", {class: "soft"}, `Looking for “${a.watch.q}” once a day. Last looked: ${a.watch.last ? when(a.watch.last) : "not yet"}.`),
     have && h("div", {class: "versus"},
       h("div", {}, h("div", {class: "soft"}, "You have"), h("strong", {}, a.match.current || "A file Telegarr can't read the details of")),
       h("div", {}, h("div", {class: "soft"}, "This one"), h("strong", {}, a.new))),
     a.reason === "where" && !a.busy && h("div", {class: "acts"}, a.options.filter((o) => appOf(o.app)).map((o) =>
-      h("button", {class: "main", type: "button", onclick: () => { picker = {...panel(a, o.app, "send"), pick: {...o.ids, label: o.label, has_file: o.has_file, current: o.current}}; send(picker, false); }},
-        `Send to ${appOf(o.app).name}`, o.has_file ? " (has a file)" : ""))),
+      h("button", {class: "main", type: "button", onclick: () => { picker = {...panel(a, o.app, "send", ids), pick: n > 1 ? {show: o.ids.show, all: true} : {...o.ids, label: o.label, has_file: o.has_file, current: o.current}}; send(picker, false); }},
+        `Send ${n > 1 ? "all " : ""}to ${appOf(o.app).name}`, n === 1 && o.has_file ? " (has a file)" : ""))),
     a.busy ? h("p", {class: "good"}, "Importing…") : h("div", {class: "acts"},
       have && appOf(a.match.app) ? [h("button", {class: "amber", type: "button", onclick: () => {
-        picker = {...panel(a, a.match.app, "replace"), pick: {...a.match.ids, label: a.match.label, current: a.match.current}, confirm: true}; attention();
+        picker = {...panel(a, a.match.app, "replace", ids), pick: {...a.match.ids, label: a.match.label, current: a.match.current}, confirm: true}; attention();
       }}, "Replace mine…"), button("Choose another", "pick")]
         : first === "add" ? [button("Add it", "add", "main"), button("Choose from my library", "pick")]
-          : [button("Choose " + thing(home), "pick", a.reason !== "where" && "main"), button("Add a new one", "add")],
-      h("button", {type: "button", onclick: () => act(() => api("retry", {id: a.id}), "Trying again.")}, "Try again"),
-      h("button", {class: "plain", type: "button", onclick: () => act(() => api("dismiss", {id: a.id}),
-        a.downloaded ? "Removed from this list. The file is still in the download folder." : "Removed from this list.")}, have ? "Keep mine" : "Dismiss")),
+          : [button("Choose " + (n > 1 ? "show" : thing(home)), "pick", a.reason !== "where" && "main"), button("Add a new one", "add")],
+      a.reason === "missing" && home && (a.watch
+        ? h("button", {type: "button", onclick: () => act(() => api("watch", {ids, on: false}), "Stopped looking.")}, "Stop checking")
+        : !a.found && h("button", {type: "button", onclick: () => keepChecking(ids, home, a.guess)}, "Keep checking")),
+      h("button", {type: "button", onclick: () => act(() => api("retry", {ids}), "Trying again.")}, "Try again"),
+      n > 1 && h("button", {type: "button", onclick: () => { apart.add(a.group); picker = null; attention(); }}, "One by one"),
+      h("button", {class: "plain", type: "button", onclick: () => act(() => api("dismiss", {ids}),
+        a.downloaded ? "Removed from this list. The file is still in the download folder." : "Removed from this list.")}, have ? "Keep mine" : n > 1 ? "Dismiss all" : "Dismiss")),
     open_ && open_.mode !== "send" && h("div", {class: "picker", id: "picker"}),
     open_ && open_.mode === "send" && open_.confirm && h("div", {class: "picker", id: "picker"}));
 }
 
-const panel = (a, app, mode) => ({id: a.id, app, mode, q: a.guess, new: a.new, downloaded: a.downloaded, results: null});
+const opened = new Set();
+
+function keepChecking(ids, app, q) {
+  return act(async () => {
+    const out = await api("watch", {ids, app: app.id, q, on: true});
+    tell(out.found ? `${app.name} can find it already.` : `OK. Telegarr looks for “${q}” in ${app.name} once a day and alerts you when it's there.`);
+  });
+}
+
+const panel = (a, app, mode, ids) => ({id: a.id, ids, app, mode, q: a.found?.title || a.watch?.q || a.guess, new: a.new, downloaded: a.downloaded, results: null});
 
 // Take the video as what was picked. The server says no when that would replace a file, unless replace is true
 async function send(p, replace) {
   const {label, has_file, current, ...ids} = p.pick;
   try {
-    const out = await api("pick", {id: p.id, app: p.app, ...ids, replace});
+    const out = p.pick.all ? await api("show", {ids: p.ids, app: p.app, show: p.pick.show})
+      : await api("pick", {id: p.id, app: p.app, ...ids, replace});
     done(out);
   } catch (e) {
     if (e.have) {
@@ -253,7 +290,7 @@ async function send(p, replace) {
 
 function done(out) {
   picker = null; shown = "";
-  tell(out.queued ? `Got it: ${out.label}. It's in the queue.` : `Importing as ${out.label}.`);
+  tell(out.count ? `Got it: ${out.count} episodes of ${out.label}. Each one finds its own place.` : out.queued ? `Got it: ${out.label}. It's in the queue.` : `Importing as ${out.label}.`);
 }
 
 let searching = 0, typing = null;
@@ -270,10 +307,11 @@ async function find() {
 function drawPicker() {
   const p = picker, el = document.getElementById("picker"), app = appOf(p.app);
   if (!el || !app) return;
+  const homes = p.ids.length > 1 ? state.apps.filter((x) => x.kind === "sonarr") : state.apps;
   if (p.confirm) return el.replaceChildren(replaceBox(p, app));
   const clear = {pick: null, show: null, episodes: null, key: null, folder: null, error: null};
   el.replaceChildren(
-    state.apps.length > 1 ? h("div", {class: "tabs", role: "group", "aria-label": "Where"}, state.apps.map((x) =>
+    homes.length > 1 ? h("div", {class: "tabs", role: "group", "aria-label": "Where"}, homes.map((x) =>
       h("button", {type: "button", "aria-pressed": String(x.id === p.app), onclick: () => {
         Object.assign(p, clear, {app: x.id, setup: null, results: null}); drawPicker(); }}, x.name))) : "",
     h("label", {}, p.mode === "add" ? `Find a new ${app.kind === "sonarr" ? "show" : "movie"} for ${app.name}` : `Search what's in ${app.name}`,
@@ -302,6 +340,7 @@ function drawChoices() {
   const scroll = el.querySelector(".list")?.scrollTop || 0;
   const titled = (m) => m.title + (m.year ? ` (${m.year})` : "");
   const choose = (pick) => () => { p.pick = pick; drawChoices(); };
+  const many = p.ids.length > 1;
   let list, below = "";
   if (p.error) list = h("p", {class: "bad"}, p.error);
   else if (!p.results && !p.show || p.show && !p.episodes) list = h("p", {class: "soft"}, "Looking…");
@@ -313,22 +352,27 @@ function drawChoices() {
   else if (p.mode === "add") {
     list = p.results.length ? p.results.map((m) => choice(titled(m), m.in_library ? "Already in your library" : m.overview, p.key?.key === m.key, () => {
       if (!m.in_library) p.key = m;
+      else if (many) { p.key = null; p.pick = {show: m.in_library, label: titled(m), all: true}; }
       else if (app.kind === "sonarr") { p.key = null; return openShow(p, {id: m.in_library, title: m.title}); }
       else { p.key = null; p.pick = {movie: m.in_library, label: titled(m)}; }
       if (!m.in_library) p.pick = null;
       drawChoices();
       if (p.key || p.pick) document.getElementById("choices").lastElementChild.scrollIntoView({block: "nearest", behavior: "smooth"});
     }, m.in_library ? "soft" : "soft about")) : h("p", {class: "soft"}, p.q.trim() ? "Nothing found. Try another spelling." : "Type a title.");
+    const it = state.attention.find((x) => x.id === p.id);
+    if (it && it.reason === "missing" && !p.key && !p.pick && p.q.trim() && it.watch?.q !== p.q.trim()) below = h("div", {class: "row"},
+      h("span", {class: "soft"}, "Not there yet?"), h("button", {type: "button", onclick: () => { const q = p.q.trim(); picker = null; keepChecking(p.ids, app, q); }}, `Keep checking for “${p.q.trim()}”`));
     if (p.key) below = addForm(p, app, titled(p.key));
   }
   else if (!p.results.length) list = h("div", {class: "row"}, h("p", {class: "soft"}, "Not in your library."),
     h("button", {type: "button", onclick: () => { p.mode = "add"; p.results = null; attention(); }}, "Look for new titles"));
   else list = p.results.map((m) => app.kind === "radarr"
     ? choice(titled(m), has(m), p.pick?.movie === m.id, choose({movie: m.id, label: titled(m), has_file: m.has_file}))
-    : choice(titled(m), "Show episodes", false, () => openShow(p, m)));
+    : many ? choice(titled(m), "", p.pick?.show === m.id, choose({show: m.id, label: titled(m), all: true}))
+      : choice(titled(m), "Show episodes", false, () => openShow(p, m)));
   if (p.pick) below = h("div", {class: "acts"}, h("button", {class: "main", type: "button", onclick: async (e) => {
     e.currentTarget.disabled = true; await send(p, false);
-  }}, (p.downloaded ? "Import as " : "Download as ") + p.pick.label));
+  }}, p.pick.all ? `Use ${p.pick.label} for all ${p.ids.length}` : (p.downloaded ? "Import as " : "Download as ") + p.pick.label));
   el.replaceChildren(
     p.show ? h("div", {class: "row"}, h("strong", {}, p.show.title), h("button", {class: "plain", type: "button", onclick: () => {
       Object.assign(p, {show: null, episodes: null, pick: null, error: null}); drawChoices(); if (!p.results) find();
@@ -362,7 +406,7 @@ function addForm(p, app, label) {
   const go = h("button", {class: "main", type: "button", disabled: !p.folder, onclick: async () => {
     keep(); remember("profile-" + app.id, f.profile); go.disabled = true; go.textContent = "Adding…";
     try {
-      const out = await api("add", {id: p.id, app: p.app, key: p.key.key, title: p.key.title, folder: p.folder,
+      const out = await api("add", {ids: p.ids, app: p.app, key: p.key.key, title: p.key.title, folder: p.folder,
         profile: Number(f.profile), monitor: f.monitor, series_type: f.type});
       if (!out.show) { done(out); return refresh(); }
       tell(`Added ${label}. Which episode is this?`);
@@ -567,7 +611,8 @@ async function connect() {
 async function settings() {
   body(tabs(), h("p", {class: "soft"}, "Loading…"));
   let s;
-  try { s = await api("settings"); } catch (e) { return tell(e.message, true); }
+  let names;
+  try { [s, names] = await Promise.all([api("settings"), api("names")]); } catch (e) { return tell(e.message, true); }
   if (page !== "settings" || tab !== "apps") return;
   const list = h("div", {class: "stack"}, s.apps.map(appCard));
   const add = (kind) => h("button", {type: "button", onclick: () => {
@@ -578,16 +623,29 @@ async function settings() {
     list.append(card); card.querySelector("input").focus(); card.scrollIntoView({block: "nearest"});
   }}, "Add " + (kind === "radarr" ? "Radarr" : "Sonarr"));
   const [free, freeL] = field("Free space to keep, in GB", s.min_free_gb, {type: "number", min: "0"});
+  const [timed, timedL] = tick("Only start downloads at certain hours", s.hours.on);
+  const [from, fromL] = field("From", s.hours.from, {type: "time"}), [to, toL] = field("Until", s.hours.to, {type: "time"});
+  const times = h("div", {class: "stackish"}, h("div", {class: "grid"}, fromL, toL),
+    h("p", {class: "soft"}, `Telegarr's clock says ${s.clock}. A download that has already started is finished.`));
+  follows(timed, times);
   body(tabs(),
     !s.apps.length && h("p", {class: "empty"}, "Add your Radarr or Sonarr to begin."), list,
     h("div", {class: "acts"}, add("radarr"), add("sonarr")),
     h("p", {class: "soft"}, "You can have several of each, such as one Sonarr for TV and one for anime. Telegarr finds out which one has the title."),
-    h("section", {class: "panel"}, h("h2", {}, "Downloads"), h("div", {class: "grid"}, freeL),
+    h("section", {class: "panel"}, h("h2", {}, "Downloads"), h("div", {class: "grid"}, freeL), timedL, times,
       h("div", {class: "acts"}, h("button", {type: "button", onclick: async (e) => {
         const b = e.currentTarget; b.disabled = true;
-        if (await post(() => api("settings", {min_free_gb: Number(free.value || 0)}))) tell("Saved.");
+        if (await post(() => api("settings", {min_free_gb: Number(free.value || 0), hours: {on: timed.checked, from: from.value, to: to.value}}))) tell("Saved.");
         b.disabled = false;
       }}, "Save"))),
+    h("section", {class: "panel"}, h("h2", {}, "Remembered names"),
+      h("p", {class: "soft"}, "When you pick the show for a name Telegarr didn't recognise, later episodes with that name go there too. Forget one if it was wrong."),
+      names.length > 0 && h("div", {class: "list"}, names.map((n) => h("div", {class: "row known"},
+        h("div", {}, h("strong", {}, n.name), h("div", {class: "soft"}, `${n.title}, in ${n.app}`)),
+        h("button", {type: "button", "aria-label": "Forget " + n.name, onclick: async (e) => {
+          const line = e.currentTarget.closest(".known");
+          if (await post(() => api("names/forget", {key: n.key}))) line.remove();
+        }}, "Forget"))))),
     h("p", {class: "soft"}, "To change the password for these pages, run ", h("code", {}, "telegarr password"), " in the terminal."),
     h("div", {class: "acts"}, h("button", {type: "button", onclick: async () => { try { await api("logout", {}); } catch {} login(); }}, "Sign out")));
 }

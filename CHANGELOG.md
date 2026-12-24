@@ -2,6 +2,16 @@
 
 Version format: MAJOR.MINOR.PATCH. Every update gets a new number.
 
+## 0.7.0 — 2026-12-24
+- **Whole seasons at once:** episodes of one show that need the same answer share a card, and one alert.
+  Add or choose the show once, and every episode finds its own place
+- **Remembered names:** when you pick the show for a name Telegarr didn't recognise, later episodes with
+  that name go there too. See and forget them under Settings > Apps
+- **Keep checking:** for titles that are too new to be listed. Telegarr searches once a day and alerts you
+  when you can add it. It never adds anything by itself
+- **Queue controls:** pause and resume, also in the middle of a download, and move a video to the top
+- Download hours, under Settings > Apps: only start downloads at night, for example. "Now" makes an exception
+
 ## 0.6.1 — 2026-12-24
 - Fixed: long lists of titles or episodes overlapped and couldn't be read, most of all on phones
 - Descriptions are cut to two lines, and picking a new title brings its folder choices into view

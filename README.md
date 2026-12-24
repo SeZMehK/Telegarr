@@ -49,6 +49,13 @@ Then it downloads and imports. These wait under **Needs attention** in the web U
 - **Two of your apps have it.** Choose where it goes.
 - **It isn't clear what it is.** Pick the right title yourself.
 
+Episodes of one show that need the same answer share a card, so you only answer once. When you pick the
+show for a name Telegarr didn't recognise, it remembers that for later episodes. You can make it forget
+under **Settings > Apps**.
+
+If a title is too new to be listed anywhere, press **Keep checking**. Telegarr searches for it once a day
+and alerts you when you can add it. It never adds anything by itself.
+
 **Automatic imports never replace a file you already have**, not even with a better one. Only you can
 do that, in the web UI, after a warning.
 
@@ -162,6 +169,8 @@ Home Assistant says yes to any webhook ID, so a passed test only counts once you
   folder. `telegarr setup` in the terminal only handles the first of each.
 - **Different paths:** if Radarr or Sonarr sees the same folder at another path, setup asks for it.
 - **Protected channels:** Telegram doesn't allow forwarding from channels that restrict saving.
+- **Queue:** on the Activity page you can pause downloads or move a video to the top. Under
+  **Settings > Apps** you can limit downloads to certain hours.
 - **Free space:** downloads stop when less than 20 GB would be left. You can change that under
   Settings in the web UI.
 
