@@ -3,6 +3,7 @@ import json
 import os
 import re
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
@@ -13,6 +14,10 @@ MIN_SIMILARITY = 0.85      # how alike two titles must be for the close-spelling
 
 class Attention(Exception):
     """The video needs a person to look at it."""
+
+
+class HasFile(Attention):
+    """There is already a file in the library, and nobody has agreed to replace it."""
 
 
 def norm(s):
@@ -39,7 +44,7 @@ def best_match(cands, what):
         return None
     if len(good) > 1 and good[0][0] - good[1][0] < 0.05:
         raise Attention(f"'{what}' is close to more than one title "
-                        f"({good[0][1]} / {good[1][1]}). Use Manual Import.")
+                        f"({good[0][1]} / {good[1][1]}). Pick it yourself in the web UI, or use Manual Import.")
     return good[0]
 
 
@@ -94,6 +99,43 @@ class Arr:
                         f"Check System > Logs in {self.name}.")
 
 
+def check_app(app):
+    """Connection test. Returns the app's version, or raises ValueError with what's wrong."""
+    try:
+        status = app.call("GET", "system/status", timeout=15)
+    except urllib.error.HTTPError as e:
+        raise ValueError(f"{app.name} answered with error {e.code}" + (": wrong API key." if e.code == 401 else ".")) from e
+    except (OSError, ValueError) as e:
+        raise ValueError(f"Couldn't reach {app.name}: {e}") from e
+    if not isinstance(status, dict) or status.get("appName") != app.name:
+        found = status.get("appName") if isinstance(status, dict) else None
+        raise ValueError(f"That's {found or 'something else'}, not {app.name}.")
+    return status.get("version")
+
+
+def app_sees_folder(app):
+    """Does the app see the download folder at the path we have for it? None = couldn't check."""
+    parent, leaf = os.path.split(app.app_dir)
+    q = urllib.parse.urlencode({"path": parent.rstrip("/") + "/", "includeFiles": "false"})
+    try:
+        listing = app.call("GET", f"filesystem?{q}", timeout=30)
+        return leaf in [d.get("name") for d in listing.get("directories") or []]
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def refuse_replacing_movie(radarr, movie_id, label):
+    """Asks Radarr right before importing, so the answer is never stale."""
+    if radarr.call("GET", f"movie/{movie_id}").get("hasFile"):
+        raise HasFile(f"{label} already has a file. Telegarr never replaces one by itself.")
+
+
+def refuse_replacing_episodes(sonarr, episode_ids, label):
+    for i in episode_ids:
+        if sonarr.call("GET", f"episode/{i}").get("hasFile"):
+            raise HasFile(f"{label} already has a file. Telegarr never replaces one by itself.")
+
+
 def reasons(item):
     return [r.get("reason") or "" for r in item.get("rejections") or []]
 
@@ -122,9 +164,12 @@ def import_movie(radarr, folder):
 
     known = [i for i in items if i.get("movie")]
     if known:
-        # Radarr recognised it. Anything it rejects (e.g. not an upgrade) is left alone.
+        # Radarr recognised it. Anything it rejects is left alone, and so is any existing file:
+        # Radarr itself would replace one that it considers an upgrade.
         m = known[0]["movie"]
         label = f"{m['title']} ({m['year']})"
+        for i in known:
+            refuse_replacing_movie(radarr, i["movie"]["id"], label)
         files, why = [], []
         for i in known:
             if reasons(i):
@@ -134,12 +179,12 @@ def import_movie(radarr, folder):
         if not files:
             raise Attention(f"Radarr matched {label} but won't import it: {'; '.join(why)}")
         radarr.do_import(files)
-        return label
+        return label, "Exact name"
 
     # Fallback: close spelling, same year, and only if the movie has no file yet
     mt = re.match(r"^(?P<t>.+?)[\s._\-\(\[]+(?P<y>(19|20)\d{2})(?!\d)", strip_tags(folder.name))
     if not mt:
-        raise Attention("Radarr doesn't recognise it and there's no year in the name. Use Manual Import.")
+        raise Attention("Radarr doesn't recognise it and there's no year in the name. Pick it yourself in the web UI, or use Manual Import.")
     title, year = re.sub(r"[._]", " ", mt["t"]).strip(), int(mt["y"])
     cands = []
     for m in radarr.call("GET", "movie"):
@@ -151,15 +196,13 @@ def import_movie(radarr, folder):
     if not best:
         raise Attention(f"{title} ({year}) isn't in Radarr. Add it there, then forward the video again.")
     score, label, m = best
-    if m.get("hasFile"):
-        raise Attention(f"Looks like {label}, which already has a file. Not replacing it. "
-                        "Use Manual Import if this one is better.")
+    refuse_replacing_movie(radarr, m["id"], label)
     files = [file_entry(i, m.get("originalLanguage"), movieId=m["id"])
              for i in radarr.scan(folder, movieId=m["id"])]
     if not files:
         raise Attention(f"Radarr returned no importable file for {label}.")
     radarr.do_import(files)
-    return f"{label} (close spelling, {round(score * 100)}% alike)"
+    return label, f"Close spelling, {round(score * 100)}%"
 
 
 def ep_label(eps):
@@ -179,19 +222,21 @@ def import_episode(sonarr, folder):
             if reasons(i):
                 why.append(f"{ep_label(i['episodes'])}: {'; '.join(reasons(i))}")
                 continue
+            refuse_replacing_episodes(sonarr, [e["id"] for e in i["episodes"]],
+                                      f"{title} {ep_label(i['episodes'])}")
             files.append(file_entry(i, i["series"].get("originalLanguage"), seriesId=i["series"]["id"],
                                     episodeIds=[e["id"] for e in i["episodes"]]))
             labels.append(ep_label(i["episodes"]))
         if not files:
             raise Attention(f"Sonarr matched {title} but won't import it. {' | '.join(why)}")
         sonarr.do_import(files)
-        return f"{title} {','.join(labels)}"
+        return f"{title} {','.join(labels)}", "Exact name"
 
     # Fallback: close spelling of the show name, and only if the episode has no file yet
     clean = strip_tags(folder.name)
     mt = EP_TOKEN.search(clean)
     if not mt or mt.start() == 0:
-        raise Attention("Couldn't read a show name from the file name. Use Manual Import.")
+        raise Attention("Couldn't read a show name from the file name. Pick it yourself in the web UI, or use Manual Import.")
     title = re.sub(r"[._]", " ", clean[:mt.start()]).strip()
     title2 = re.sub(r"[\s(]*\b(19|20)\d{2}\)?\s*$", "", title).strip()
     cands = []
@@ -207,14 +252,63 @@ def import_episode(sonarr, folder):
     for i in sonarr.scan(folder, seriesId=s["id"]):
         eps = i.get("episodes") or []
         if not eps:
-            why = "Sonarr couldn't work out which episode it is. Use Manual Import."
-        elif any(e.get("hasFile") for e in eps):
-            why = f"{ep_label(eps)} already has a file. Not replacing it."
+            why = "Sonarr couldn't work out which episode it is. Pick it yourself in the web UI, or use Manual Import."
         else:
+            refuse_replacing_episodes(sonarr, [e["id"] for e in eps], f"{label} {ep_label(eps)}")
             files.append(file_entry(i, s.get("originalLanguage"), seriesId=s["id"],
                                     episodeIds=[e["id"] for e in eps]))
             labels.append(ep_label(eps))
     if not files:
         raise Attention(f"Looks like {label}. {why}")
     sonarr.do_import(files)
-    return f"{label} {','.join(labels)} (close spelling, {round(score * 100)}% alike)"
+    return f"{label} {','.join(labels)}", f"Close spelling, {round(score * 100)}%"
+
+
+# ---------------------------------------------------------------- picked by a person
+
+def pick_movie(radarr, folder, movie_id):
+    m = radarr.call("GET", f"movie/{movie_id}")
+    files = [file_entry(i, m.get("originalLanguage"), movieId=m["id"])
+             for i in radarr.scan(folder, movieId=m["id"])]
+    if not files:
+        raise Attention("Radarr found no video file in the folder.")
+    radarr.do_import(files)
+    return f"{m['title']} ({m['year']})", "You picked it"
+
+
+def pick_episode(sonarr, folder, series_id, episode_id):
+    s = sonarr.call("GET", f"series/{series_id}")
+    ep = sonarr.call("GET", f"episode/{episode_id}")
+    if ep.get("seriesId") != s["id"]:
+        raise Attention("That episode belongs to another show.")
+    files = [file_entry(i, s.get("originalLanguage"), seriesId=s["id"], episodeIds=[ep["id"]])
+             for i in sonarr.scan(folder, seriesId=s["id"])]
+    if not files:
+        raise Attention("Sonarr found no video file in the folder.")
+    sonarr.do_import(files)
+    return f"{s['title']} {ep_label([ep])}", "You picked it"
+
+
+def search(items, text, limit=30):
+    """Movies or shows whose title contains the text, then those spelled most like it."""
+    want = norm(text)
+    scored = []
+    for m in items:
+        names = [m.get("title"), m.get("originalTitle")] + [a.get("title") for a in m.get("alternateTitles") or []]
+        inside = any(want in norm(n) for n in names) if want else True
+        score = max(similarity(text, n) for n in names) if want else 0
+        if inside or score >= 0.5:
+            scored.append((not inside, -score, m.get("title") or "", m))
+    scored.sort(key=lambda x: x[:3])
+    return [x[3] for x in scored[:limit]]
+
+
+def guess_title(name):
+    """A starting point for the search box: the name without tags, year, episode or quality."""
+    clean = strip_tags(name)
+    for pattern in (EP_TOKEN, re.compile(r"[\s._\-\(\[]+(19|20)\d{2}(?!\d)"),
+                    re.compile(r"[\s._\-\(\[]+(\d{3,4}p|web|hdrip|bluray)\b", re.I)):
+        mt = pattern.search(clean)
+        if mt and mt.start() > 0:
+            clean = clean[:mt.start()]
+    return re.sub(r"[._]", " ", clean).strip()

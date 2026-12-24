@@ -11,8 +11,10 @@ def main():
         from .service import run as job
     elif cmd == "setup":
         from .setup import setup as job
+    elif cmd == "password":
+        from .setup import password as job
     else:
-        raise SystemExit("usage: python -m telegarr [run|setup]")
+        raise SystemExit("usage: python -m telegarr [run|setup|password]")
     try:
         asyncio.run(job())
     except (KeyboardInterrupt, EOFError):

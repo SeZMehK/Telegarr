@@ -4,6 +4,7 @@
 #   update v0.1.0     install a specific version (also for rolling back)
 #   update --check    only show installed and latest version
 set -euo pipefail
+export LC_ALL=C.UTF-8
 
 main() {
   local src=/opt/telegarr/src want="${1:-main}" repo installed latest ref target

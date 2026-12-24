@@ -2,6 +2,7 @@
 # Install or update Telegarr on Debian 12/13. Run as root from the repository folder.
 #   SHARE_GID=1234   optional: numeric group that owns your media share; the service joins it
 set -euo pipefail
+export LC_ALL=C.UTF-8
 
 APP=/opt/telegarr
 DATA=/var/lib/telegarr
