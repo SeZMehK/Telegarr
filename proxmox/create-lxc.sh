@@ -28,8 +28,8 @@ in_ct() { pct exec "$CTID" -- "$@"; }
 
 [ "$(id -u)" = 0 ] || die "run this as root"
 command -v pct >/dev/null || die "pct not found. Run this on the Proxmox host, not in a container"
-[ -n "$MOUNT_HOST" ] && [ -n "$MOUNT_CT" ] || die "set MOUNT_HOST and MOUNT_CT (see the top of this script)"
-[ -d "$MOUNT_HOST" ] && [ -n "$(ls -A "$MOUNT_HOST")" ] || die "$MOUNT_HOST is missing or empty. Is the share mounted?"
+[[ -n "$MOUNT_HOST" && -n "$MOUNT_CT" ]] || die "set MOUNT_HOST and MOUNT_CT (see the top of this script)"
+[[ -d "$MOUNT_HOST" && -n "$(ls -A "$MOUNT_HOST")" ]] || die "$MOUNT_HOST is missing or empty. Is the share mounted?"
 CTID="${CTID:-$(pvesh get /cluster/nextid | tr -d '"')}"
 
 if pct config "$CTID" >/dev/null 2>&1; then
@@ -43,8 +43,10 @@ else
   [ -d "/sys/class/net/$BRIDGE" ] || die "network bridge $BRIDGE not found"
   echo "==> Debian 13 template"
   pveam update >/dev/null || true
-  TEMPLATE="$(pveam available --section system | awk '$2 ~ /^debian-13-standard/ {print $2}' | sort -V | tail -n1)"
-  [ -n "$TEMPLATE" ] || die "no Debian 13 template found"
+  # Proxmox lists templates for more than one processor type: take the one for this host
+  ARCH="$(dpkg --print-architecture)"
+  TEMPLATE="$(pveam available --section system | awk '{print $2}' | grep -E "^debian-13-standard_.*_$ARCH\." | sort -V | tail -n1 || true)"
+  [ -n "$TEMPLATE" ] || die "no Debian 13 template found for $ARCH"
   pveam list "$TEMPLATE_STORAGE" | grep -F "$TEMPLATE" >/dev/null || pveam download "$TEMPLATE_STORAGE" "$TEMPLATE"
   echo "==> Creating container $CTID ($CT_NAME)"
   pct create "$CTID" "$TEMPLATE_STORAGE:vztmpl/$TEMPLATE" --hostname "$CT_NAME" --ostype debian \
