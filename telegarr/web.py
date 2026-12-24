@@ -252,7 +252,17 @@ class UI:
             s = saved.get(k) or {}
             out[k] = {"on": bool(s.get("on")), "has_url": bool(s.get("url")),      # the address never leaves
                       "triggers": s.get("triggers", notify.DEFAULT_TRIGGERS)}
+        d = saved.get("discord") or {}
+        out["discord"].update(username=d.get("username", "Telegarr"), avatar=d.get("avatar", ""))
         return web.json_response(out)
+
+    @staticmethod
+    def look(s):
+        look = {"username": str(s.get("username") or "").strip(), "avatar": str(s.get("avatar") or "").strip()}
+        problem = notify.look_problem(**look)
+        if problem:
+            raise Refused(f"Discord: {problem}.")
+        return look
 
     def webhook(self, service, s):
         """The address typed in, or the saved one if the box was left empty."""
@@ -282,8 +292,9 @@ class UI:
         event = {"event": "attention", "title": "Test from Telegarr", "video": "Example Movie (2024).mkv",
                  "message": "If you can read this, alerts work.", "app": "Radarr", "link": f"{link}/#attention" if link else ""}
         name = notify.SERVICES[service][0]
+        look = self.look(b) if service == "discord" else None
         try:
-            await asyncio.to_thread(notify.post, service, url, event)
+            await asyncio.to_thread(notify.post, service, url, event, look)
         except OSError as e:
             raise Refused(f"{name}: {e}.") from e
         return web.json_response({"message": f"Sent. Check {name}."})
@@ -298,6 +309,7 @@ class UI:
             typed = bool(str(s.get("url") or "").strip())
             url = self.webhook(k, s) if s.get("on") is True or typed else old.get("url", "")
             new[k] = {"on": s.get("on") is True, "url": url, "triggers": triggers}
+        new["discord"].update(self.look(b["discord"]))
         cfg = {**self.cfg, "connect": new, "link": self.link(b.get("link"))}
         write_private(CONFIG, cfg)
         self.cfg.update(cfg)

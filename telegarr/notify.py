@@ -37,7 +37,8 @@ def plain(text):
     return re.sub(r"([\\*_~`|>\[\]()#])", r"\\\1", text)
 
 
-def payload(service, event):
+def payload(service, event, look=None):
+    """look: the name and picture to post under in Discord. Empty ones fall back to the webhook's own."""
     if service == "homeassistant":
         return event
     embed = {"author": {"name": "Telegarr"}, "title": event["title"][:256], "color": COLORS[event["event"]],
@@ -45,19 +46,36 @@ def payload(service, event):
     if event["link"]:
         embed["url"] = event["link"]
     # No mentions: a file called "@everyone" must not ping anyone
-    return {"username": "Telegarr", "embeds": [embed], "allowed_mentions": {"parse": []}}
+    message = {"embeds": [embed], "allowed_mentions": {"parse": []}}
+    look = look or {}
+    if look.get("username", "Telegarr"):
+        message["username"] = look.get("username", "Telegarr")
+    if look.get("avatar"):
+        message["avatar_url"] = look["avatar"]
+    return message
 
 
-def post(service, url, event):
+def look_problem(username, avatar):
+    """What Discord would refuse, or None."""
+    if len(username) > 80:
+        return "the name can be 80 characters at most"
+    if re.search(r"discord|clyde", username, re.I) or username.lower() in ("everyone", "here"):
+        return "Discord doesn't allow that name. It can't contain “discord” or “clyde”"
+    if avatar and (len(avatar) > 2000 or not re.fullmatch(r"https?://[^/\s?#@]+/\S+", avatar)):
+        return "the avatar must be the address of a picture, like https://example.com/picture.png"
+    return None
+
+
+def post(service, url, event, look=None):
     """One try. Raises OSError with a message that never contains the address."""
-    request = urllib.request.Request(url, json.dumps(payload(service, event)).encode(), {
+    request = urllib.request.Request(url, json.dumps(payload(service, event, look)).encode(), {
         "Content-Type": "application/json",
         "User-Agent": f"Telegarr (https://github.com/SeZMehK/Telegarr, {__version__})"})
     try:
         with opener.open(request, timeout=20):
             pass
     except urllib.error.HTTPError as e:
-        reason = {401: "the webhook was refused", 404: "that webhook doesn't exist any more",
+        reason = {400: "it refused the message. Check the name and avatar", 401: "the webhook was refused", 404: "that webhook doesn't exist any more",
                   429: "too many messages at once"}.get(e.code, "it answered with an error")
         raise OSError(f"{reason} ({e.code})") from None
     except urllib.error.URLError as e:
@@ -76,14 +94,14 @@ class Notifier:
         for service in SERVICES:
             s = (self.cfg.get("connect") or {}).get(service) or {}
             if s.get("on") and s.get("url") and kind in s.get("triggers", []):
-                t = asyncio.ensure_future(self.send(service, s["url"], event))
+                t = asyncio.ensure_future(self.send(service, s["url"], event, s))
                 self.tasks.add(t)
                 t.add_done_callback(self.tasks.discard)
 
-    async def send(self, service, url, event):
+    async def send(self, service, url, event, look=None):
         for attempt in range(1, TRIES + 1):
             try:
-                return await asyncio.to_thread(post, service, url, event)
+                return await asyncio.to_thread(post, service, url, event, look)
             except (OSError, ValueError) as e:
                 if attempt == TRIES:
                     log.info("Alert to %s failed: %s", SERVICES[service][0], e)

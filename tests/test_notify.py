@@ -35,7 +35,7 @@ def hook(monkeypatch):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     real = notify.post
     Hook.url = f"http://127.0.0.1:{server.server_port}/api/webhook/abc"
-    monkeypatch.setattr(notify, "post", lambda s, url, e: real(s, Hook.url if url == SECRET else url, e))
+    monkeypatch.setattr(notify, "post", lambda s, url, e, look=None: real(s, Hook.url if url == SECRET else url, e, look))
     yield Hook
     server.shutdown()
 
@@ -61,13 +61,23 @@ def test_discord_message_cannot_ping_or_format():
     assert "\\*\\*x\\*\\*" in text and "\\[a\\]" in text and len(text) < 4096
 
 
+def test_name_and_avatar():
+    assert payload("discord", event())["username"] == "Telegarr"
+    own = payload("discord", event(), {"username": "", "avatar": ""})
+    assert "username" not in own and "avatar_url" not in own            # the webhook's own look
+    p = payload("discord", event(), {"username": "Films", "avatar": "https://x.example/a.png"})
+    assert p["username"] == "Films" and p["avatar_url"] == "https://x.example/a.png"
+    for bad in (("x" * 81, ""), ("My Discord", ""), ("Films", "ftp://x/a.png"), ("Films", "not a link")):
+        assert notify.look_problem(*bad)
+
+
 def run(world, name, triggers):
     world.d.notifier = Notifier({"link": "http://t:8990", "connect": {
         "discord": {"on": True, "url": SECRET, "triggers": triggers},
         "homeassistant": {"on": False, "url": "http://127.0.0.1:1/api/webhook/x", "triggers": triggers}}})
     sent = []
 
-    async def send(service, url, e):
+    async def send(service, url, e, look):
         sent.append((service, e))
     world.d.notifier.send = send
     forward(world, world.d, 11, name)
@@ -107,7 +117,8 @@ def test_retries_and_never_logs_the_address(hook, monkeypatch, caplog):
 def test_settings(ui, hook):
     async def steps(c):
         off = {"on": False, "url": "", "triggers": []}
-        good = {"on": True, "url": SECRET, "triggers": ["attention", "nonsense"]}
+        good = {"on": True, "url": SECRET, "triggers": ["attention", "nonsense"],
+                "username": "Films", "avatar": "https://x.example/a.png"}
 
         async def save(discord, link="http://t:8990"):
             return await c.post("/api/connect", json={"discord": discord, "homeassistant": off, "link": link}, headers=H)
@@ -117,7 +128,9 @@ def test_settings(ui, hook):
         assert (await save(good, "javascript:alert(1)")).status == 400
         assert (await save(good)).status == 200
         shown = await (await c.get("/api/connect")).json()
-        assert "secret" not in json.dumps(shown) and shown["discord"] == {"on": True, "has_url": True, "triggers": ["attention"]}
+        assert "secret" not in json.dumps(shown) and shown["discord"] == {
+            "on": True, "has_url": True, "triggers": ["attention"], "username": "Films", "avatar": "https://x.example/a.png"}
+        assert (await save({**good, "username": "discord"})).status == 400
         assert (await save({**good, "url": ""})).status == 200                    # an empty box keeps the saved address
         assert json.loads(web.CONFIG.read_text())["connect"]["discord"]["url"] == SECRET
         r = await c.post("/api/connect/test", json={"service": "discord", "url": "", "link": "http://t:8990"}, headers=H)

@@ -5,6 +5,7 @@ Version format: MAJOR.MINOR.PATCH. Every update gets a new number.
 ## 0.3.0 — 2026-12-24
 - Alerts to Discord and Home Assistant, under Settings > Connect: when a video needs attention, when a
   download fails, and, if you want, for every import. Each has a Test button
+- Choose the name and avatar that Telegarr posts with in Discord
 - Alerts link straight to the right page of the web UI
 
 ## 0.2.0 — 2026-12-24

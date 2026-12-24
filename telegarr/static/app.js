@@ -316,10 +316,14 @@ async function connect() {
       placeholder: c.has_url ? "Saved. Paste a new one to change it" : where});
     const picks = Object.entries(s.triggers).map(([t, label]) => [t, ...tick(label, c.triggers.includes(t))]);
     const when = h("fieldset", {}, h("legend", {}, "Tell me about"), picks.map((p) => p[2]));
-    forms[id] = () => ({on: on.checked, url: url.value, triggers: picks.filter((p) => p[1].checked).map((p) => p[0])});
-    const test = tester(() => api("connect/test", {service: id, url: url.value, link: link.value}));
-    follows(on, urlL, when, test);
-    return h("section", {class: "panel"}, h("h2", {}, name), onL, urlL, when, test);
+    const [user, userL] = field("Name to post as", c.username || "", {maxlength: "80", placeholder: "Leave empty to use the webhook's own name"});
+    const [avatar, avatarL] = field("Avatar", c.avatar || "", {inputmode: "url", placeholder: "Web address of a picture, or empty for the webhook's own"});
+    const look = id === "discord" && h("div", {class: "grid"}, userL, avatarL);
+    const values = forms[id] = () => ({on: on.checked, url: url.value, triggers: picks.filter((p) => p[1].checked).map((p) => p[0]),
+      ...(look && {username: user.value, avatar: avatar.value})});
+    const test = tester(() => api("connect/test", {service: id, ...values(), link: link.value}));
+    follows(on, urlL, ...(look ? [look] : []), when, test);
+    return h("section", {class: "panel"}, h("h2", {}, name), onL, urlL, look, when, test);
   };
   body(tabs(),
     section("discord", "Discord", "Server Settings > Integrations > Webhooks"),
