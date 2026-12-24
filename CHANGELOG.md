@@ -2,6 +2,11 @@
 
 Version format: MAJOR.MINOR.PATCH. Every update gets a new number.
 
+## 0.3.0 — 2026-12-24
+- Alerts to Discord and Home Assistant, under Settings > Connect: when a video needs attention, when a
+  download fails, and, if you want, for every import. Each has a Test button
+- Alerts link straight to the right page of the web UI
+
 ## 0.2.0 — 2026-12-24
 - Web UI on port 8990: activity with live progress, history, settings, health checks and the log.
   It works on phones too. It stays off until you set a password with `telegarr password`

@@ -16,6 +16,10 @@ class Attention(Exception):
     """The video needs a person to look at it."""
 
 
+class DownloadFailed(Attention):
+    """The video couldn't be downloaded."""
+
+
 class HasFile(Attention):
     """There is already a file in the library, and nobody has agreed to replace it."""
 

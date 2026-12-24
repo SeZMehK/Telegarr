@@ -9,7 +9,7 @@ from pathlib import Path
 
 from aiohttp import web
 
-from . import __version__
+from . import __version__, notify
 from .arr import Arr, HasFile, app_sees_folder, check_app, ep_label, search
 from .auth import SESSION_DAYS, Sessions, check_password
 from .config import CONFIG, write_private
@@ -80,6 +80,8 @@ class UI:
                 web.get("/api/latest", self.latest),
                 web.get("/api/settings", self.settings), web.post("/api/settings", self.save_settings),
                 web.post("/api/settings/test", self.test_settings),
+                web.get("/api/connect", self.connect), web.post("/api/connect", self.save_connect),
+                web.post("/api/connect/test", self.test_connect),
                 web.post("/api/cancel", self.cancel), web.post("/api/retry", self.retry),
                 web.post("/api/dismiss", self.dismiss), web.post("/api/pick", self.pick),
                 web.get("/api/movies", self.movies), web.get("/api/shows", self.shows),
@@ -239,6 +241,67 @@ class UI:
         self.drop.min_free = free * 1024**3
         self.cache.clear()
         log.info("Settings saved in the web UI")
+        return web.json_response({"ok": True})
+
+    # ---------------- alerts
+
+    async def connect(self, request):
+        saved = self.cfg.get("connect") or {}
+        out = {"link": self.cfg.get("link") or "", "triggers": notify.TRIGGERS}
+        for k in notify.SERVICES:
+            s = saved.get(k) or {}
+            out[k] = {"on": bool(s.get("on")), "has_url": bool(s.get("url")),      # the address never leaves
+                      "triggers": s.get("triggers", notify.DEFAULT_TRIGGERS)}
+        return web.json_response(out)
+
+    def webhook(self, service, s):
+        """The address typed in, or the saved one if the box was left empty."""
+        name = notify.SERVICES[service][0]
+        url = str(s.get("url") or "").strip()
+        if not url:
+            url = ((self.cfg.get("connect") or {}).get(service) or {}).get("url") or ""
+            if not url:
+                raise Refused(f"{name}: paste its webhook address.")
+        elif not notify.valid_url(service, url):
+            raise Refused(f"{name}: that isn't a {name} webhook address.")
+        return url
+
+    @staticmethod
+    def link(value):
+        link = str(value or "").strip().rstrip("/")
+        if link and not re.fullmatch(r"https?://[^/\s?#@]+", link):
+            raise Refused("The Telegarr address should look like http://192.0.2.10:8990.")
+        return link
+
+    async def test_connect(self, request):
+        b = await body(request)
+        service = b["service"]
+        if service not in notify.SERVICES:
+            raise ValueError("service")
+        url, link = self.webhook(service, b), self.link(b.get("link"))
+        event = {"event": "attention", "title": "Test from Telegarr", "video": "Example Movie (2024).mkv",
+                 "message": "If you can read this, alerts work.", "app": "Radarr", "link": f"{link}/#attention" if link else ""}
+        name = notify.SERVICES[service][0]
+        try:
+            await asyncio.to_thread(notify.post, service, url, event)
+        except OSError as e:
+            raise Refused(f"{name}: {e}.") from e
+        return web.json_response({"message": f"Sent. Check {name}."})
+
+    async def save_connect(self, request):
+        b = await body(request)
+        new = {}
+        for k in notify.SERVICES:
+            s = b[k]
+            old = (self.cfg.get("connect") or {}).get(k) or {}
+            triggers = [t for t in notify.TRIGGERS if t in s["triggers"]]
+            typed = bool(str(s.get("url") or "").strip())
+            url = self.webhook(k, s) if s.get("on") is True or typed else old.get("url", "")
+            new[k] = {"on": s.get("on") is True, "url": url, "triggers": triggers}
+        cfg = {**self.cfg, "connect": new, "link": self.link(b.get("link"))}
+        write_private(CONFIG, cfg)
+        self.cfg.update(cfg)
+        log.info("Alert settings saved in the web UI")
         return web.json_response({"ok": True})
 
     # ---------------- system

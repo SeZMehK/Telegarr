@@ -10,10 +10,11 @@ from pathlib import Path
 from telethon import events, utils
 
 from . import __version__
-from .arr import (Arr, Attention, HasFile, guess_title, import_episode, import_movie, pick_episode,
+from .arr import (Arr, Attention, DownloadFailed, HasFile, guess_title, import_episode, import_movie, pick_episode,
                   pick_movie)
 from .config import INCOMING, MARKER, STATE, load_config, write_private
 from .names import is_episode, target_name
+from .notify import Notifier
 from .storage import storage_ready, tidy
 from .telegram import find_channel, make_client
 
@@ -93,7 +94,7 @@ class Refused(Exception):
 
 
 class Drop:
-    def __init__(self, client, channel, radarr, sonarr, min_free_gb=20):
+    def __init__(self, client, channel, radarr, sonarr, min_free_gb=20, notifier=None):
         self.client, self.channel = client, channel
         self.apps = {"Radarr": radarr, "Sonarr": sonarr}      # either can be None
         self.min_free = min_free_gb * 1024**3
@@ -101,6 +102,7 @@ class Drop:
         self.pending, self.queued, self.wake = [], set(), asyncio.Event()
         self.active = self.task = None
         self.busy, self.background = set(), set()
+        self.notifier = notifier or Notifier({})
 
     async def say(self, mid, text):
         """Post or update the one status message for this video."""
@@ -163,7 +165,7 @@ class Drop:
             try:
                 part.parent.mkdir(exist_ok=True)
                 if shutil.disk_usage(base).free < job.size + self.min_free:
-                    raise Attention("Not enough free space. Clear some, then forward it again.")
+                    raise DownloadFailed("Not enough free space. Clear some, then forward it again.")
                 # Fetch the message again: file references expire while waiting in the queue
                 fresh = await self.client.get_messages(self.channel, ids=job.id)
                 if not fresh or not fresh.media:
@@ -201,7 +203,7 @@ class Drop:
             part.unlink(missing_ok=True)
         except OSError:
             pass
-        raise Attention(f"Download failed after {ATTEMPTS} tries. Forward it again to retry.")
+        raise DownloadFailed(f"Download failed after {ATTEMPTS} tries. Forward it again to retry.")
 
     async def handle(self, job):
         app = self.apps[job.app]
@@ -245,6 +247,7 @@ class Drop:
         self.state.save()
         note = "" if how == "Exact name" else f" ({how[0].lower()}{how[1:]})"
         await self.say(job.id, f"Imported: {label}{note}")
+        self.notifier.event("imported", "Imported", label, how, app.name)
 
     async def needs_attention(self, job, why):
         log.info("Needs attention: %s - %s", job.stem, why)
@@ -258,6 +261,9 @@ class Drop:
             "downloaded": have, "at": time.time()}
         self.state.save()
         await self.say(job.id, f"Needs attention: {job.stem}\n{why}")
+        failed = isinstance(why, DownloadFailed)
+        self.notifier.event("failed" if failed else "attention", "Download failed" if failed else "Needs attention",
+                            job.stem + job.ext, str(why), job.app)
 
     async def worker(self):
         while True:
@@ -391,7 +397,7 @@ async def run():
         raise SystemExit("Not signed in to Telegram. Run: telegarr setup")
     channel = await find_channel(client, cfg["channel"])
     drop = Drop(client, channel, make_arr(cfg, "Radarr"), make_arr(cfg, "Sonarr"),
-                cfg.get("min_free_gb", 20))
+                cfg.get("min_free_gb", 20), Notifier(cfg))
     # First start: ignore everything already in the channel
     latest = await client.get_messages(channel, limit=1)
     drop.state.use_channel(utils.get_peer_id(channel), latest[0].id if latest else 0)
