@@ -2,6 +2,10 @@
 
 Version format: MAJOR.MINOR.PATCH. Every update gets a new number.
 
+## 0.5.0 — 2026-12-24
+- The download panel shows the speed, how much is in, and about how long is left. It also says so when
+  no data is coming in
+
 ## 0.4.0 — 2026-12-24
 - Telegram in the web UI, under Settings > Telegram: enter your API info, sign in by scanning a QR code,
   and pick a private channel or have Telegarr make one

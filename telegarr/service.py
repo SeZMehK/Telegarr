@@ -20,6 +20,7 @@ from .telegram import NotReady, find_channel, make_client
 
 ATTEMPTS = 3
 CHECK_EVERY = 300                  # seconds between checks for missed messages
+SPEED_WINDOW = 15                  # seconds the shown download speed is averaged over
 HISTORY = 500                      # how many imports to remember
 
 log = logging.getLogger("telegarr")
@@ -44,6 +45,7 @@ class Job:
         self.tv = is_episode(stem)
         self.app = "Sonarr" if self.tv else "Radarr"
         self.stage, self.got, self.cancelled = "queued", 0, False
+        self.samples = deque()               # (time, bytes) of the last seconds
 
     def folder(self, base):
         return Path(base) / self.stem
@@ -51,9 +53,30 @@ class Job:
     def target(self, base):
         return self.folder(base) / f"{self.stem}{self.ext}"
 
+    def progress(self, got):
+        """Note how far the download is. Going back to 0 starts a new try."""
+        now = time.monotonic()
+        if got < self.got or not self.samples:
+            self.samples.clear()
+        self.got = got
+        if not self.samples or now - self.samples[-1][0] >= 0.5:
+            self.samples.append((now, got))
+
+    def speed(self):
+        """Bytes per second lately, falling to 0 if nothing arrives. None until there's enough to tell."""
+        now = time.monotonic()
+        while len(self.samples) > 1 and now - self.samples[1][0] > SPEED_WINDOW:
+            self.samples.popleft()
+        if self.stage != "downloading" or not self.samples or now - self.samples[0][0] < 2:
+            return None
+        at, got = self.samples[0]
+        return (self.got - got) / (now - at)
+
     def view(self):
+        speed = self.speed()
+        eta = (self.size - self.got) / speed if speed and speed >= 1024 and self.size else None
         return {"id": self.id, "name": self.stem + self.ext, "app": self.app, "size": self.size,
-                "stage": self.stage, "got": self.got}
+                "stage": self.stage, "got": self.got, "speed": speed and round(speed), "eta": eta and round(eta)}
 
 
 class State:
@@ -161,7 +184,10 @@ class Drop:
         part = base / INCOMING / f"{job.id}.part"
         for attempt in range(1, ATTEMPTS + 1):
             await self.wait_for_storage(base, job)
-            job.stage, job.got = "downloading", 0
+            job.stage = "downloading"
+            job.got = 0
+            job.samples.clear()
+            job.progress(0)
             try:
                 part.parent.mkdir(exist_ok=True)
                 if shutil.disk_usage(base).free < job.size + self.min_free:
@@ -177,7 +203,7 @@ class Drop:
 
                 async def progress(got, total):
                     nonlocal last
-                    job.got = got
+                    job.progress(got)
                     if total and time.monotonic() - last > 60:
                         last = time.monotonic()
                         await self.say(job.id, f"Downloading {got * 100 // total}% of {gb:.2f} GB: {job.stem}")
