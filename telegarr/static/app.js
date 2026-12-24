@@ -285,9 +285,9 @@ function drawPicker() {
   if (!p.results && !p.show) find();
 }
 
-function choice(label, extra, on, pick) {
+function choice(label, extra, on, pick, style = "soft") {
   return h("button", {class: "choice", type: "button", "aria-pressed": String(on), onclick: pick},
-    h("span", {}, label), h("span", {class: "soft"}, extra));
+    h("span", {}, label), extra && h("span", {class: style}, extra));
 }
 
 async function openShow(p, show) {
@@ -317,7 +317,8 @@ function drawChoices() {
       else { p.key = null; p.pick = {movie: m.in_library, label: titled(m)}; }
       if (!m.in_library) p.pick = null;
       drawChoices();
-    })) : h("p", {class: "soft"}, p.q.trim() ? "Nothing found. Try another spelling." : "Type a title.");
+      if (p.key || p.pick) document.getElementById("choices").lastElementChild.scrollIntoView({block: "nearest", behavior: "smooth"});
+    }, m.in_library ? "soft" : "soft about")) : h("p", {class: "soft"}, p.q.trim() ? "Nothing found. Try another spelling." : "Type a title.");
     if (p.key) below = addForm(p, app, titled(p.key));
   }
   else if (!p.results.length) list = h("div", {class: "row"}, h("p", {class: "soft"}, "Not in your library."),
