@@ -5,7 +5,7 @@ name: Tag releases
 on:
   push:
     branches: [main]
-    paths: [VERSION]
+    paths: [VERSION, .github/workflows/release.yml]
   workflow_dispatch:
 
 permissions:
@@ -25,8 +25,12 @@ jobs:
         run: |
           set -euo pipefail
           # Oldest first: every commit on main that changed VERSION
-          for sha in $(git log --reverse --format=%H -- VERSION); do
+          current=$(tr -d '[:space:]' < VERSION)
+          for sha in $(git log --first-parent --reverse --format=%H -- VERSION); do
             ver=$(git show "$sha:VERSION" | tr -d '[:space:]')
+            # Tag the current version at the tip of main. GitHub refuses (403) to let a workflow
+            # tag a commit whose workflow files differ from main's.
+            [ "$ver" != "$current" ] || sha="$GITHUB_SHA"
             tag="v$ver"
             if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then
               continue
