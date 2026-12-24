@@ -16,7 +16,7 @@ from .config import INCOMING, MARKER, STATE, load_config, write_private
 from .names import is_episode, target_name
 from .notify import Notifier
 from .storage import storage_ready, tidy
-from .telegram import find_channel, make_client
+from .telegram import NotReady, find_channel, make_client
 
 ATTEMPTS = 3
 CHECK_EVERY = 300                  # seconds between checks for missed messages
@@ -385,19 +385,22 @@ def make_arr(cfg, name):
     return Arr(name, cfg[f"{k}_url"], cfg[f"{k}_key"], cfg[f"{k}_local_dir"], cfg.get(f"{k}_app_dir"))
 
 
-async def run():
-    buffer = LogBuffer()
-    log.addHandler(buffer)
-    cfg = load_config()
+async def connect(cfg):
+    """Sign in with the saved session and get everything ready. Raises NotReady."""
     if not cfg.get("channel"):
-        raise SystemExit("Not set up yet. Run: telegarr setup")
+        raise NotReady("Telegram isn't set up yet.")
     client = make_client(cfg)
-    await client.connect()
-    if not await client.is_user_authorized():
-        raise SystemExit("Not signed in to Telegram. Run: telegarr setup")
-    channel = await find_channel(client, cfg["channel"])
+    try:
+        await client.connect()
+        if not await client.is_user_authorized():
+            raise NotReady("Telegarr isn't signed in to Telegram.")
+        channel = await find_channel(client, cfg["channel"], cfg.get("channel_id"))
+    except BaseException:
+        await client.disconnect()
+        raise
     drop = Drop(client, channel, make_arr(cfg, "Radarr"), make_arr(cfg, "Sonarr"),
                 cfg.get("min_free_gb", 20), Notifier(cfg))
+    cfg["channel"] = channel.title               # it may have been renamed in Telegram
     # First start: ignore everything already in the channel
     latest = await client.get_messages(channel, limit=1)
     drop.state.use_channel(utils.get_peer_id(channel), latest[0].id if latest else 0)
@@ -411,16 +414,46 @@ async def run():
     for app in drop.apps.values():
         if app and not storage_ready(app.local_dir):
             log.info("Warning: %s is not available right now", app.local_dir)
+    return drop
 
-    from .web import start_web
-    web = await start_web(drop, cfg, buffer)
-    tasks = [asyncio.create_task(drop.worker()), asyncio.create_task(drop.poll()),
-             asyncio.ensure_future(client.run_until_disconnected())]
+
+async def run():
+    """Returns True when Telegarr should start again, with a new sign-in or channel."""
+    buffer = LogBuffer()
+    log.addHandler(buffer)
+    cfg = load_config()
+    drop, problem = None, ""
     try:
-        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-        for t in done:
-            t.result()
+        drop = await connect(cfg)
+    except NotReady as e:
+        if not cfg.get("web_password"):
+            raise SystemExit(f"{e} Run: telegarr setup") from None
+        problem = str(e)
+        log.info("%s Open the web UI, or run: telegarr setup", problem)
+
+    from .signin import install_new
+    from .web import start_web
+    restart = asyncio.Event()
+    web = await start_web(drop, cfg, buffer, restart, problem)
+    if not drop and not web:
+        raise SystemExit("Telegram isn't ready and the web UI couldn't start.")
+    tasks = [asyncio.ensure_future(restart.wait())]
+    if drop:
+        tasks += [asyncio.ensure_future(t) for t in (drop.worker(), drop.poll(), drop.client.run_until_disconnected())]
+    try:
+        done, waiting = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        for t in waiting:
+            t.cancel()
+        if not restart.is_set():
+            for t in done:
+                t.result()
     finally:
         if web:
             await web.cleanup()
-    raise SystemExit("Disconnected from Telegram.")
+    if not restart.is_set():
+        raise SystemExit("Disconnected from Telegram.")
+    if drop:
+        await asyncio.gather(*tasks, return_exceptions=True)
+        await drop.client.disconnect()
+    install_new()
+    return True

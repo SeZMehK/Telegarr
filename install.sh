@@ -51,5 +51,7 @@ if systemctl is-enabled --quiet telegarr 2>/dev/null; then
   systemctl restart telegarr
   echo "Telegarr $OLD -> $NEW, restarted."
 else
-  echo "Telegarr $NEW installed. Next: telegarr setup"
+  echo "Telegarr $NEW installed. Next, choose one:"
+  echo "  telegarr password   set a password, then do the rest in the web UI"
+  echo "  telegarr setup      do everything here in the terminal"
 fi

@@ -18,7 +18,9 @@ The web UI is off until you set a password with `telegarr password`. Then it lis
   put it behind a reverse proxy with HTTPS if others share your network.
 - Only a salted hash of the password is stored. After 10 wrong tries, an address has to wait 15 minutes.
 - API keys and webhook addresses are never sent to the browser, and a saved key is never sent to a new address.
-- Changing the password signs out every browser. The Telegram sign-in is only done in the terminal.
+- Changing the password signs out every browser.
+- Signing in to Telegram in the web UI uses a QR code, so no login code is typed into it. A Two-Step
+  Verification password is only asked for in the terminal, by `telegarr signin`.
 
 ## Network
 

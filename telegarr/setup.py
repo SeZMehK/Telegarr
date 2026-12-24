@@ -2,11 +2,13 @@
 import getpass
 import os
 
+from telethon import utils
+
 from .arr import Arr, app_sees_folder, check_app
 from .auth import MIN_LENGTH, forget_sessions, hash_password
 from .config import CONFIG, load_config, write_private
 from .storage import prepare_folder
-from .telegram import find_channel, make_client
+from .telegram import NotReady, find_channel, make_client
 
 
 def ask(prompt, old=None, secret=False, optional=False):
@@ -79,8 +81,6 @@ def ask_password(cfg):
 async def password():
     os.umask(0o007)
     cfg = load_config()
-    if not cfg.get("channel"):
-        raise SystemExit("Run 'telegarr setup' first.")
     print("Choose a password for the Telegarr web UI. Don't reuse your Telegram password.")
     ask_password(cfg)
     write_private(CONFIG, cfg)
@@ -104,6 +104,7 @@ async def setup():
     cfg["api_id"] = api_id
     cfg["api_hash"] = ask("api_hash (hidden as you type)", cfg.get("api_hash"), secret=True)
     cfg["channel"] = ask("Name of your private channel", cfg.get("channel") or "Telegarr")
+    cfg.pop("channel_id", None)
     cfg.setdefault("min_free_gb", 20)
 
     if not cfg.get("web_password"):
@@ -120,6 +121,10 @@ async def setup():
         await client.start()
     try:
         channel = await find_channel(client, cfg["channel"])
+        cfg["channel_id"] = utils.get_peer_id(channel)
+        write_private(CONFIG, cfg)
+    except NotReady as e:
+        raise SystemExit(str(e)) from None
     finally:
         await client.disconnect()
     print(f'\nSetup complete. Found your channel "{channel.title}".')

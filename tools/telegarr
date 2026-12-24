@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# telegarr setup | password | status | logs | update [version|--check] | version
+# telegarr setup | password | signin | status | logs | update [version|--check] | version
 set -euo pipefail
 export LC_ALL=C.UTF-8
 
@@ -21,13 +21,18 @@ case "${1:-}" in
     [ "$(id -u)" = 0 ] || { echo "Run this as root." >&2; exit 1; }
     cd /opt/telegarr
     runuser -u telegarr -- /opt/telegarr/venv/bin/python -m telegarr password
+    systemctl enable --quiet telegarr
     systemctl restart telegarr
     echo "Web UI: http://$(hostname -I | awk '{print $1}'):8990" ;;
+  signin)                                            # Two-Step Verification password for a QR sign-in
+    [ "$(id -u)" = 0 ] || { echo "Run this as root." >&2; exit 1; }
+    cd /opt/telegarr
+    exec runuser -u telegarr -- /opt/telegarr/venv/bin/python -m telegarr signin ;;
   status)
     echo "Telegarr $(cat /opt/telegarr/.installed_version): $(systemctl is-active telegarr || true)"
     journalctl -u telegarr -n 15 --no-pager -o cat ;;
   logs)    exec journalctl -u telegarr -f -n 50 ;;
   update)  shift; exec /usr/bin/telegarr-update "$@" ;;
   version) cat /opt/telegarr/.installed_version ;;
-  *)       echo "usage: telegarr setup | password | status | logs | update [version|--check] | version" >&2; exit 1 ;;
+  *)       echo "usage: telegarr setup | password | signin | status | logs | update [version|--check] | version" >&2; exit 1 ;;
 esac

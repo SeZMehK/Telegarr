@@ -69,3 +69,6 @@ label input{font-weight:400}
 .middle{align-items:center}
 fieldset{border:0;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:0 22px}legend{padding:0;font-weight:600}
 fieldset label{font-weight:400}
+[hidden]{display:none!important}
+.qr{width:min(100%,280px);background:#fff;border-radius:10px;display:block}
+ol{margin:0;padding-left:22px}.command{display:inline-block;padding:10px 14px;border-radius:6px;background:var(--ground)}
