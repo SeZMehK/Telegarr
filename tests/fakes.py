@@ -50,6 +50,11 @@ class FakeArr(BaseHTTPRequestHandler):
             return self.reply(next(x for x in things if x["id"] == int(num)))
         if what.startswith("command"):
             return self.reply({"id": 1, "status": "completed"})
+        if "movieId" in query or "seriesId" in query:
+            # Like the real apps: with one of these, the folder is ignored and the library is listed
+            return self.reply([{"path": f"/library/{i}.mkv", "folderName": "library", "quality": {}, "languages": [],
+                                "rejections": [], "movie": w.movies[0], "series": w.series[0],
+                                "episodes": [w.episodes[1]]} for i in range(3)])
         assert query["folder"].startswith("/app/"), "the app must get its own path"
         items = []
         for f in w.local(query["folder"]).iterdir():
@@ -60,7 +65,7 @@ class FakeArr(BaseHTTPRequestHandler):
                 i["movie"] = w.movies[0]
             if "Reject" in name:
                 i["rejections"] = [{"reason": "Not an upgrade"}]
-            if "Real.Show" in name or query.get("seriesId"):
+            if "Real.Show" in name:
                 i["series"] = w.series[0]
                 i["episodes"] = [w.episodes[1 if "E09" in name else 0]]
             items.append(i)
@@ -69,8 +74,14 @@ class FakeArr(BaseHTTPRequestHandler):
     def do_POST(self):
         w = self.server.world
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if self.path.endswith("/manualimport"):       # which episode is this, given the show?
+            for i in body:
+                assert i["seriesId"] == 5 and isinstance(i["languages"], list)
+                i["episodes"] = [] if "E99" in i["path"] else [w.episodes[1 if "E09" in i["path"] else 0]]
+            return self.reply(body)
         w.imports.append(body)
         for f in body["files"]:
+            assert f["path"].startswith("/app/"), "a library file must never be imported"
             if "Stuck" not in f["path"]:
                 os.remove(w.local(f["path"]))
         self.reply({"id": 1, "status": "queued"})
