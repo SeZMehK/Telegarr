@@ -10,8 +10,21 @@ folder holds your Radarr and Sonarr API keys in `config.json`. Both are readable
 - Keep the channel private, and don't add other admins. Any admin's posts would be downloaded.
 - To cut off access, end the session in Telegram under **Settings > Devices**.
 
-Telegarr opens no network ports. It talks only to Telegram and the Radarr and Sonarr addresses you
-enter. Updates come from GitHub, and Python packages from PyPI, when you run `update`.
+## The web UI
+
+The web UI is off until you set a password with `telegarr password`. Then it listens on port 8990.
+
+- **Don't open that port to the internet.** Use it at home, or through a VPN. It uses plain HTTP, so
+  put it behind a reverse proxy with HTTPS if others share your network.
+- Only a salted hash of the password is stored. After 10 wrong tries, an address has to wait 15 minutes.
+- API keys are never sent to the browser, and a saved key is never sent to a new address.
+- Changing the password signs out every browser. The Telegram sign-in is only done in the terminal.
+
+## Network
+
+Telegarr opens no other ports. It talks only to Telegram and the Radarr and Sonarr addresses you
+enter. It contacts GitHub when you press **Check for updates** or run `update`, which also gets Python
+packages from PyPI.
 
 ## Reporting a problem
 

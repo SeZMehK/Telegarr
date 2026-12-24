@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# telegarr setup | status | logs | update [version|--check] | version
+# telegarr setup | password | status | logs | update [version|--check] | version
 set -euo pipefail
+export LC_ALL=C.UTF-8
 
 case "${1:-}" in
   setup)
@@ -11,15 +12,22 @@ case "${1:-}" in
       systemctl enable --quiet telegarr
       systemctl start telegarr
       echo "Telegarr is running. Check it with: telegarr status"
+      echo "Web UI, if you turned it on: http://$(hostname -I | awk '{print $1}'):8990"
     else
       echo "Setup didn't finish, and Telegarr is stopped. Run 'telegarr setup' again." >&2
       exit 1
     fi ;;
+  password)
+    [ "$(id -u)" = 0 ] || { echo "Run this as root." >&2; exit 1; }
+    cd /opt/telegarr
+    runuser -u telegarr -- /opt/telegarr/venv/bin/python -m telegarr password
+    systemctl restart telegarr
+    echo "Web UI: http://$(hostname -I | awk '{print $1}'):8990" ;;
   status)
     echo "Telegarr $(cat /opt/telegarr/.installed_version): $(systemctl is-active telegarr || true)"
     journalctl -u telegarr -n 15 --no-pager -o cat ;;
   logs)    exec journalctl -u telegarr -f -n 50 ;;
   update)  shift; exec /usr/bin/telegarr-update "$@" ;;
   version) cat /opt/telegarr/.installed_version ;;
-  *)       echo "usage: telegarr setup | status | logs | update [version|--check] | version" >&2; exit 1 ;;
+  *)       echo "usage: telegarr setup | password | status | logs | update [version|--check] | version" >&2; exit 1 ;;
 esac

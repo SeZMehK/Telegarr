@@ -1,11 +1,11 @@
 """Interactive setup: asks for settings, checks them, and signs in to Telegram."""
 import getpass
 import os
-import urllib.error
-from pathlib import Path
 
-from .arr import Arr
-from .config import CONFIG, INCOMING, MARKER, load_config, write_private
+from .arr import Arr, app_sees_folder, check_app
+from .auth import MIN_LENGTH, forget_sessions, hash_password
+from .config import CONFIG, load_config, write_private
+from .storage import prepare_folder
 from .telegram import find_channel, make_client
 
 
@@ -20,25 +20,6 @@ def ask(prompt, old=None, secret=False, optional=False):
 def yes(prompt, default):
     v = input(f"{prompt} [{'Y/n' if default else 'y/N'}]: ").strip().lower()
     return v.startswith("y") if v else default
-
-
-def prepare_folder(path):
-    """Create the last level only: a missing parent usually means the storage isn't mounted."""
-    p = Path(path)
-    if not p.is_absolute():
-        return "that isn't a full path (it should start with /)"
-    if not p.parent.is_dir():
-        return f"{p.parent} doesn't exist. Is the storage mounted?"
-    try:
-        p.mkdir(exist_ok=True)
-        (p / INCOMING).mkdir(exist_ok=True)
-        probe = p / INCOMING / "write-test"
-        probe.write_text("ok")
-        probe.unlink()
-        (p / MARKER).write_text("Telegarr checks for this file to know the storage is mounted. Keep it.\n")
-    except OSError as e:
-        return f"can't write there: {e}"
-    return None
 
 
 def ask_folder(prompt, old):
@@ -65,34 +46,44 @@ def ask_app(cfg, name, what):
         key = ask(f"{name} API key, from Settings > General (hidden as you type)", cfg.get(f"{k}_key"), secret=True)
         app = Arr(name, url, key)
         try:
-            status = app.call("GET", "system/status", timeout=15)
-            if status.get("appName") != name:
-                print(f"  That's {status.get('appName')}, not {name}. Try again.")
-                continue
+            print(f"  OK: {name} {check_app(app)}")
             break
-        except urllib.error.HTTPError as e:
-            print(f"  {name} answered with error {e.code}" + (": wrong API key." if e.code == 401 else "."))
-        except (OSError, ValueError) as e:
-            print(f"  Couldn't reach {name}: {e}")
-    print(f"  OK: {name} {status.get('version')}")
+        except ValueError as e:
+            print(f"  {e}")
     print(f"Use a folder just for Telegarr, not one of your {name} library folders.")
     local = ask_folder(f"Download folder for {what}", cfg.get(f"{k}_local_dir"))
     seen = ask(f"The same folder as {name} sees it", cfg.get(f"{k}_app_dir") or local).rstrip("/")
     cfg.update({f"{k}_url": app.url, f"{k}_key": key, f"{k}_local_dir": local, f"{k}_app_dir": seen})
-    try:
-        parent, leaf = os.path.split(seen)
-        listing = app.call("GET", "filesystem?" + urlencode_path(parent), timeout=30)
-        if leaf not in [d.get("name") for d in listing.get("directories") or []]:
-            print(f"  Warning: {name} doesn't see {seen}. Imports will fail until it does.")
-        else:
-            print(f"  OK: {name} sees it too")
-    except (OSError, ValueError):
+    sees = app_sees_folder(Arr(name, app.url, key, local, seen))
+    if sees:
+        print(f"  OK: {name} sees it too")
+    elif sees is None:
         print(f"  Couldn't check whether {name} sees that folder.")
+    else:
+        print(f"  Warning: {name} doesn't see {seen}. Imports will fail until it does.")
 
 
-def urlencode_path(path):
-    from urllib.parse import urlencode
-    return urlencode({"path": path.rstrip("/") + "/", "includeFiles": "false"})
+def ask_password(cfg):
+    while True:
+        one = getpass.getpass(f"Password, at least {MIN_LENGTH} characters (hidden as you type): ")
+        if len(one) < MIN_LENGTH:
+            print("  That's too short.")
+        elif getpass.getpass("The same password again: ") != one:
+            print("  They don't match. Try again.")
+        else:
+            cfg["web_password"] = hash_password(one)
+            forget_sessions()                # sign out every browser
+            return
+
+
+async def password():
+    os.umask(0o007)
+    cfg = load_config()
+    if not cfg.get("channel"):
+        raise SystemExit("Run 'telegarr setup' first.")
+    print("Choose a password for the Telegarr web UI. Don't reuse your Telegram password.")
+    ask_password(cfg)
+    write_private(CONFIG, cfg)
 
 
 async def setup():
@@ -114,6 +105,12 @@ async def setup():
     cfg["api_hash"] = ask("api_hash (hidden as you type)", cfg.get("api_hash"), secret=True)
     cfg["channel"] = ask("Name of your private channel", cfg.get("channel") or "Telegarr")
     cfg.setdefault("min_free_gb", 20)
+
+    if not cfg.get("web_password"):
+        print("\n--- Web UI ---")
+        print("It stays off until it has a password.")
+        if yes("Turn it on?", True):
+            ask_password(cfg)
     write_private(CONFIG, cfg)
 
     client = make_client(cfg)

@@ -1,0 +1,356 @@
+// Text from file names, Telegram, Radarr and Sonarr is only ever added as text, never as HTML.
+
+const root = document.getElementById("app");
+const PAGES = [["activity", "Activity"], ["attention", "Attention"], ["history", "History"],
+               ["settings", "Settings"], ["system", "System"]];
+let page = "activity", state = null, shown = "", note = null, filter = "All", timer = null;
+let picker = null;      // the open "choose" panel: {id, app, q, results, show, episodes, pick, confirm}
+
+function h(tag, props, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v === false || v === null || v === undefined) continue;
+    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "class") el.className = v;
+    else if (k in el && typeof v !== "string") el[k] = v;
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of children.flat(Infinity)) if (c || c === 0) el.append(c.nodeType ? c : String(c));
+  return el;
+}
+
+async function api(path, data) {
+  const options = data === undefined ? {} :
+    {method: "POST", headers: {"Content-Type": "application/json", "X-Telegarr": "1"}, body: JSON.stringify(data)};
+  let r;
+  try { r = await fetch("/api/" + path, options); }
+  catch { throw new Error("Can't reach Telegarr. Is it running?"); }
+  const out = await r.json().catch(() => ({error: "Telegarr sent an answer that couldn't be read."}));
+  if (r.status === 401) { login(); throw new Error("signed out"); }
+  if (!r.ok) throw Object.assign(new Error(out.error), {replace: out.replace});
+  return out;
+}
+
+const tell = (text, error) => { note = {text, error}; drawNote(); };
+async function act(work, done) {
+  try { await work(); if (done) tell(done); } catch (e) { if (e.message !== "signed out") tell(e.message, true); }
+  await refresh(true);
+}
+
+const size = (n) => n >= 1e9 ? (n / 2 ** 30).toFixed(2) + " GB" : Math.max(1, Math.round(n / 2 ** 20)) + " MB";
+function when(at) {
+  const d = new Date(at * 1000), now = new Date(), time = d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
+  if (d.toDateString() === now.toDateString()) return "Today, " + time;
+  now.setDate(now.getDate() - 1);
+  if (d.toDateString() === now.toDateString()) return "Yesterday, " + time;
+  return d.toLocaleDateString([], {day: "numeric", month: "short", year: "numeric"}) + ", " + time;
+}
+
+// ---------------------------------------------------------------- frame
+
+function brand() {
+  return h("div", {class: "brand"}, h("img", {src: "/static/logo.svg", alt: "", width: 32, height: 32}), "Telegarr");
+}
+
+function login(message) {
+  clearInterval(timer); timer = null; state = null; shown = ""; picker = null; note = null;
+  if (document.querySelector(".login") && !message) return;
+  const box = h("input", {type: "password", name: "password", autocomplete: "current-password", required: true});
+  const go = h("button", {class: "main", type: "submit"}, "Sign in");
+  root.replaceChildren(h("div", {class: "login"}, h("form", {class: "panel", onsubmit: async (e) => {
+    e.preventDefault(); go.disabled = true;
+    try { await api("login", {password: box.value}); start(); } catch (err) { login(err.message); }
+  }}, h("h1", {class: "brand"}, brand().childNodes[0], "Telegarr"), h("label", {}, "Password", box),
+     message && h("p", {class: "bad", role: "alert"}, message), go)));
+  box.focus();
+}
+
+function frame() {
+  root.replaceChildren(h("div", {class: "shell"},
+    h("div", {class: "side"}, brand(), h("nav", {"aria-label": "Main"})),
+    h("main", {}, h("div", {class: "top"}, h("h1", {}), h("div", {class: "soft", id: "watch"})),
+      h("div", {id: "note", role: "status"}), h("div", {id: "body", class: "stack"}))));
+}
+
+function drawNav() {
+  const count = state ? state.attention.length : 0;
+  document.querySelector("nav").replaceChildren(...PAGES.map(([id, label]) =>
+    h("button", {type: "button", "aria-current": page === id && "page", onclick: () => open(id)}, label,
+      id === "attention" && count > 0 && h("span", {class: "badge", "aria-label": count + " waiting"}, count))));
+}
+
+function drawNote() {
+  const el = document.getElementById("note");
+  if (el) el.replaceChildren(note ? h("div", {class: note.error ? "note error" : "note"}, h("span", {}, note.text),
+    h("button", {class: "plain", type: "button", onclick: () => { note = null; drawNote(); }}, "Close")) : "");
+}
+
+function open(id) {
+  page = id; note = null; picker = null; shown = "";
+  drawNote(); draw(); window.scrollTo(0, 0);
+  if (id === "settings") settings();
+  if (id === "system") system();
+}
+
+const body = (...x) => document.getElementById("body").replaceChildren(...x.flat(Infinity).filter(Boolean));
+
+// Redraws only when something on the open page changed, so typing and focus aren't lost
+function draw() {
+  if (!state || !document.querySelector(".shell")) return;
+  drawNav();
+  document.querySelector("h1").textContent = {attention: "Needs attention"}[page] || PAGES.find((p) => p[0] === page)[1];
+  document.title = (state.attention.length ? `(${state.attention.length}) ` : "") + "Telegarr";
+  document.getElementById("watch").replaceChildren(h("span", {class: state.connected ? "dot" : "dot off"}),
+    state.connected ? `Watching “${state.channel}”` : "Not connected to Telegram");
+  if (!(page in views)) return;
+  const now = JSON.stringify([page, filter, page === "history" ? state.history : state.attention,
+                              page === "activity" && [state.active, state.queue]]);
+  if (now === shown) return;
+  shown = now;
+  views[page]();
+}
+
+async function refresh() {
+  try { state = await api("state"); } catch (e) { if (e.message !== "signed out") tell(e.message, true); return; }
+  if (note && note.text.startsWith("Can't reach")) { note = null; drawNote(); }
+  draw();
+}
+
+// ---------------------------------------------------------------- pages
+
+const views = {activity, attention, history};
+
+function activity() {
+  const a = state.active, n = state.attention.length;
+  const cancel = (j) => () => act(() => api("cancel", {id: j.id}), "Cancelled. The message stays in your channel.");
+  body(
+    a && active(a, cancel(a)),
+    h("h2", {}, a ? "Up next" : "Queue"),
+    state.queue.length ? h("div", {class: "box"}, h("table", {},
+      h("thead", {}, h("tr", {}, ["Video", "Goes to", "Size", ""].map((t) => h("th", {scope: "col"}, t)))),
+      h("tbody", {}, state.queue.map((q) => h("tr", {}, h("th", {scope: "row"}, q.name), h("td", {}, q.app),
+        h("td", {}, size(q.size)), h("td", {class: "end"},
+          h("button", {class: "plain", type: "button", "aria-label": "Remove " + q.name, onclick: cancel(q)}, "Remove")))))))
+      : h("p", {class: "empty"}, "Nothing waiting. Forward a video to your channel and it shows up here."),
+    n > 0 && h("div", {class: "panel alert"}, h("div", {class: "row"},
+      h("span", {class: "warn"}, n === 1 ? "1 video needs your help" : n + " videos need your help"),
+      h("button", {class: "amber", type: "button", onclick: () => open("attention")}, "Review"))));
+}
+
+function active(a, cancel) {
+  const pct = a.size ? Math.min(100, Math.floor(a.got * 100 / a.size)) : 0;
+  const importing = a.stage === "importing";
+  const step = (label, full, now) => {
+    const fill = h("i", {}); fill.style.width = full + "%";
+    return h("div", {class: now && "now"}, h("div", {class: "bar"}, fill), label);
+  };
+  const doing = {waiting: "Waiting for the storage", downloading: `Downloading ${pct}%`, importing: "Downloaded"}[a.stage] || "Starting";
+  return h("section", {class: "panel", "aria-label": "Now"},
+    h("div", {class: "row"}, h("div", {}, h("div", {class: "name"}, a.name),
+      h("div", {class: "soft"}, `${size(a.size)}, going to ${a.app}`)),
+      h("button", {type: "button", disabled: importing, onclick: cancel}, "Cancel")),
+    h("div", {class: "flow"}, step("Received", 100), step(doing, importing ? 100 : pct, !importing),
+      step("Match", importing ? 100 : 0), step("Import", 0, importing)));
+}
+
+function history() {
+  const list = state.history.filter((x) => filter === "All" || x.app === (filter === "Movies" ? "Radarr" : "Sonarr"));
+  body(h("div", {class: "tabs", role: "group", "aria-label": "Show"}, ["All", "Movies", "Episodes"].map((f) =>
+      h("button", {type: "button", "aria-pressed": String(filter === f), onclick: () => { filter = f; draw(); }}, f))),
+    list.length ? h("div", {class: "box"}, h("table", {},
+      h("thead", {}, h("tr", {}, ["Imported as", "App", "Matched by", "When"].map((t) => h("th", {scope: "col"}, t)))),
+      h("tbody", {}, list.map((x) => h("tr", {}, h("th", {scope: "row", title: x.file}, x.title), h("td", {}, x.app),
+        h("td", {}, x.how), h("td", {class: "soft"}, when(x.at)))))))
+      : h("p", {class: "empty"}, "Nothing here yet. Imports from this version on are listed here."));
+}
+
+// ---------------------------------------------------------------- needs attention
+
+function attention() {
+  if (picker && !state.attention.some((a) => a.id === picker.id && !a.busy)) picker = null;
+  if (!state.attention.length) return body(h("p", {class: "empty"}, "All clear. Videos Telegarr can’t match on its own wait here."));
+  body(state.attention.map((a) => {
+    const isOpen = picker && picker.id === a.id;
+    const what = a.app === "Radarr" ? "movie" : "episode";
+    return h("section", {class: "panel"},
+      h("div", {}, h("div", {class: "name"}, a.name), h("div", {class: "warn"}, a.why)),
+      a.busy ? h("p", {class: "good"}, "Importing…") : h("div", {class: "acts"},
+        a.downloaded && h("button", {class: "main", type: "button", "aria-expanded": String(!!isOpen), onclick: () => {
+          picker = isOpen ? null : {id: a.id, app: a.app, q: a.guess, results: null};
+          attention(); if (picker) find();
+        }}, isOpen ? "Close" : "Choose " + what),
+        h("button", {type: "button", onclick: () => act(() => api("retry", {id: a.id}), "Trying again.")}, "Try again"),
+        h("button", {class: "plain", type: "button", onclick: () => act(() => api("dismiss", {id: a.id}),
+          a.downloaded ? "Removed from this list. The file is still in the download folder." : "Removed from this list.")}, "Dismiss")),
+      isOpen && h("div", {class: "picker", id: "picker"}));
+  }));
+  if (picker) drawPicker();
+}
+
+let searching = 0, typing = null;
+async function find() {
+  const mine = ++searching, p = picker;
+  try {
+    const found = await api((p.app === "Radarr" ? "movies" : "shows") + "?q=" + encodeURIComponent(p.q));
+    if (mine === searching && picker === p) { p.results = found; p.error = null; drawChoices(); }
+  } catch (e) { if (picker === p) { p.results = []; p.error = e.message; drawChoices(); } }
+}
+
+function drawPicker() {
+  const p = picker;
+  document.getElementById("picker").replaceChildren(
+    h("label", {}, `Search your ${p.app} library`, h("input", {type: "search", value: p.q, oninput: (e) => {
+      Object.assign(p, {q: e.target.value, pick: null, show: null, episodes: null, confirm: false});
+      clearTimeout(typing); typing = setTimeout(find, 250);
+    }})), h("div", {id: "choices", class: "picker"}));
+  document.getElementById("choices").className = "";
+  drawChoices();
+}
+
+function choice(label, extra, on, pick) {
+  return h("button", {class: "choice", type: "button", "aria-pressed": String(on), onclick: pick},
+    h("span", {}, label), h("span", {class: "soft"}, extra));
+}
+
+function drawChoices() {
+  const el = document.getElementById("choices"), p = picker;
+  if (!el || !p) return;
+  const scroll = el.querySelector(".list")?.scrollTop || 0;
+  const choose = (pick) => () => { p.pick = pick; p.confirm = false; drawChoices(); };
+  const has = (x) => x.has_file ? "Already has a file" : "No file yet";
+  let list;
+  if (p.error) list = h("p", {class: "bad"}, p.error);
+  else if (!p.results || (p.show && !p.episodes)) list = h("p", {class: "soft"}, "Looking…");
+  else if (p.show) list = p.episodes.map((e) => {
+    const label = `${p.show.title} ${e.label}`;
+    return choice(`${e.label} ${e.title}`, [e.aired, has(e)].filter(Boolean).join(", "), p.pick?.episode === e.id,
+      choose({show: p.show.id, episode: e.id, label, has_file: e.has_file}));
+  });
+  else if (!p.results.length) list = h("p", {class: "soft"}, `Not in your library. Add it in ${p.app} first, then try again.`);
+  else list = p.results.map((m) => {
+    const label = m.title + (m.year ? ` (${m.year})` : "");
+    return p.app === "Radarr"
+      ? choice(label, has(m), p.pick?.movie === m.id, choose({movie: m.id, label, has_file: m.has_file}))
+      : choice(label, "Show episodes", false, async () => {
+          p.show = m; drawChoices();
+          try { p.episodes = await api("episodes?show=" + m.id); } catch (e) { p.error = e.message; }
+          if (picker === p) drawChoices();
+        });
+  });
+  el.replaceChildren(
+    p.show ? h("div", {class: "row"}, h("strong", {}, p.show.title), h("button", {class: "plain", type: "button", onclick: () => {
+      Object.assign(p, {show: null, episodes: null, pick: null, confirm: false, error: null}); drawChoices();
+    }}, "All shows")) : "",
+    Array.isArray(list) ? h("div", {class: "list"}, list) : list,
+    p.pick ? confirmBox(p) : "");
+  const again = el.querySelector(".list"); if (again) again.scrollTop = scroll;
+}
+
+function confirmBox(p) {
+  const go = (replace) => async () => {
+    const {label, has_file, ...ids} = p.pick;
+    try {
+      await api("pick", {id: p.id, ...ids, replace});
+      picker = null; shown = ""; tell(`Importing as ${label}.`);
+    } catch (e) {
+      if (e.replace) { p.confirm = true; return drawChoices(); }
+      if (e.message !== "signed out") tell(e.message, true);
+    }
+    refresh();
+  };
+  if (!p.confirm) return h("div", {class: "acts"}, h("button", {class: "main", type: "button",
+    onclick: p.pick.has_file ? () => { p.confirm = true; drawChoices(); } : go(false)}, "Import as " + p.pick.label));
+  return h("div", {class: "panel alert", role: "alert"},
+    h("strong", {class: "warn"}, `Replace the existing file for ${p.pick.label}?`),
+    h("p", {}, `${p.app} will delete the file you have now and use this one. You can only get it back if ${p.app} has a Recycling Bin set.`),
+    h("div", {class: "acts"}, h("button", {class: "amber", type: "button", onclick: go(true)}, "Replace the file"),
+      h("button", {type: "button", onclick: () => { p.confirm = false; drawChoices(); }}, "Keep the old file")));
+}
+
+// ---------------------------------------------------------------- settings
+
+async function settings() {
+  body(h("p", {class: "soft"}, "Loading…"));
+  let s;
+  try { s = await api("settings"); } catch (e) { return tell(e.message, true); }
+  if (page !== "settings") return;
+  const forms = {};
+  const field = (label, value, props) => { const i = h("input", {type: "text", autocomplete: "off", spellcheck: "false", ...props}); i.value = value; return [i, h("label", {}, label, i)]; };
+  const section = (name, port) => {
+    const a = s[name.toLowerCase()];
+    const on = h("input", {type: "checkbox"}); on.checked = a.on;
+    const [url, urlL] = field("Address", a.url, {placeholder: `http://192.0.2.10:${port}`, inputmode: "url"});
+    const [key, keyL] = field("API key", "", {type: "password", autocomplete: "new-password", placeholder: a.has_key ? "Saved. Type a new one to change it" : "From Settings > General"});
+    const [local, localL] = field("Download folder", a.local_dir);
+    const [seen, seenL] = field(`Same folder, as ${name} sees it`, a.app_dir, {placeholder: "Leave empty if it's the same"});
+    const result = h("span", {role: "status"});
+    const values = forms[name.toLowerCase()] = () => ({on: on.checked, url: url.value, key: key.value, local_dir: local.value, app_dir: seen.value});
+    const fields = h("div", {class: "grid"}, urlL, keyL, localL, seenL);
+    const test = h("div", {class: "acts row"}, h("button", {type: "button", onclick: async (e) => {
+      const b = e.currentTarget; b.disabled = true; result.className = "soft"; result.textContent = "Testing…";
+      try { result.textContent = (await api("settings/test", {app: name, ...values()})).message; result.className = "good"; }
+      catch (err) { result.textContent = err.message; result.className = "bad"; }
+      b.disabled = false;
+    }}, "Test"), result);
+    test.style.justifyContent = "flex-start";
+    const toggle = () => { fields.hidden = test.hidden = !on.checked; fields.style.display = test.style.display = on.checked ? "" : "none"; };
+    on.addEventListener("change", toggle); toggle();
+    return h("section", {class: "panel"}, h("h2", {}, name), h("label", {class: "check"}, on, `Use ${name}`), fields, test);
+  };
+  const [free, freeL] = field("Free space to keep, in GB", s.min_free_gb, {type: "number", min: "0"});
+  body(section("Radarr", 7878), section("Sonarr", 8989),
+    h("section", {class: "panel"}, h("h2", {}, "Downloads"), h("div", {class: "grid"}, freeL)),
+    h("section", {class: "panel"}, h("h2", {}, "Telegram"),
+      h("p", {}, `Watching “${s.channel}”.`),
+      h("p", {class: "soft"}, "To change the channel or account, run ", h("code", {}, "telegarr setup"),
+        " in the terminal. To change this page's password, run ", h("code", {}, "telegarr password"),
+        ". Telegarr never asks for your Telegram code here.")),
+    h("div", {class: "acts"}, h("button", {class: "main", type: "button", onclick: async (e) => {
+      const b = e.currentTarget; b.disabled = true;
+      try {
+        await api("settings", {radarr: forms.radarr(), sonarr: forms.sonarr(), min_free_gb: Number(free.value || 0)});
+        await settings(); tell("Settings saved.");
+      } catch (err) { tell(err.message, true); b.disabled = false; }
+      window.scrollTo(0, 0);
+    }}, "Save settings"), h("button", {type: "button", onclick: async () => { try { await api("logout", {}); } catch {} login(); }}, "Sign out")));
+}
+
+// ---------------------------------------------------------------- system
+
+async function system() {
+  body(h("p", {class: "soft"}, "Checking…"));
+  let s;
+  try { s = await api("system"); } catch (e) { return tell(e.message, true); }
+  if (page !== "system") return;
+  const update = h("div", {class: "soft"}, "Not checked yet");
+  body(h("div", {class: "box"}, h("table", {class: "checks"},
+      h("thead", {}, h("tr", {}, ["Check", "State", "Detail"].map((t) => h("th", {scope: "col"}, t)))),
+      h("tbody", {}, s.checks.map((c) => h("tr", {}, h("th", {scope: "row"}, c.name),
+        h("td", {class: c.ok === null ? "soft" : c.ok ? "good" : "bad"}, c.ok === null ? "Off" : c.ok ? "OK" : "Problem"), h("td", {}, c.detail)))))),
+    h("section", {class: "panel"}, h("div", {class: "row"}, h("div", {}, h("div", {class: "name"}, "Telegarr " + s.version), update),
+      h("button", {type: "button", onclick: async (e) => {
+        const b = e.currentTarget; b.disabled = true; update.textContent = "Checking…";
+        try {
+          const {latest} = await api("latest");
+          update.replaceChildren(...(latest === s.version ? ["You have the latest version."]
+            : latest ? [`Version ${latest} is on GitHub. Run `, h("code", {}, "update"), " in the terminal to install it."]
+            : ["Couldn't read the latest version. Run ", h("code", {}, "update --check"), " in the terminal."]));
+        } catch (err) { update.textContent = err.message; }
+        b.disabled = false;
+      }}, "Check for updates"))),
+    h("div", {class: "row"}, h("h2", {}, "Log"), h("button", {class: "plain", type: "button", onclick: system}, "Refresh")),
+    h("div", {class: "log", tabindex: "0"}, s.log.length ? s.log.map((l) => h("div", {class: /Needs attention|failed|error|wrong password/i.test(l.text) && "warn"},
+      new Date(l.at * 1000).toLocaleTimeString([], {hour12: false}) + "  " + l.text)) : "Nothing yet."));
+}
+
+// ---------------------------------------------------------------- start
+
+async function start() {
+  try { state = await api("state"); }
+  catch (e) { if (e.message !== "signed out") login(e.message); return; }
+  frame(); open(page);
+  clearInterval(timer);
+  timer = setInterval(() => { if (!document.hidden) refresh(); }, 2000);
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden && timer) refresh(); });
+start();

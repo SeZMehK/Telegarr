@@ -1,3 +1,5 @@
+<img src="telegarr/static/logo.svg" width="72" alt="">
+
 # Telegarr
 
 **Forward a video to your private Telegram channel and Telegarr downloads it, sorts it, and imports
@@ -13,6 +15,8 @@ Telegram, index channels, or read your other chats. Use it for videos you have t
 
 > **Early version.** It works through your own Telegram account, so read [SECURITY.md](SECURITY.md)
 > before you install it.
+
+![The activity page of the Telegarr web UI](docs/activity.png)
 
 ## What you see in the channel
 
@@ -32,11 +36,13 @@ without downloading twice.
 ## How it matches
 
 1. A file name with an episode number or air date goes to Sonarr. Everything else goes to Radarr.
-2. If the app recognises the name, Telegarr imports exactly that match. The app's own rules still
-   apply, so a file that isn't an upgrade is left alone.
+2. If the app recognises the name, Telegarr imports exactly that match, as long as the app accepts it.
 3. If not, Telegarr looks for one clear close-spelling match in your library (85% alike, and the same
-   year for movies). This never replaces an existing file.
-4. Anything uncertain is left for Manual Import.
+   year for movies).
+4. Anything uncertain waits under **Needs attention**, where you can pick the right title yourself.
+
+**Automatic imports never replace a file you already have**, not even with a better one. Only you can
+do that, in the web UI, after a warning.
 
 Videos without a file name use the first line of their caption.
 
@@ -79,11 +85,24 @@ telegarr setup
 Setup checks every answer as you go, then starts the service. Videos already in the channel before
 the first start are ignored.
 
+## Web UI
+
+Setup offers to turn it on. You can also do it later, or change the password, with:
+
+```sh
+telegarr password
+```
+
+Then open `http://<address>:8990`. On a phone, use **Add to Home screen**. Keep it on your own network:
+see [SECURITY.md](SECURITY.md). To use another port, set `web_port` in `/var/lib/telegarr/config.json`,
+then run `systemctl restart telegarr`.
+
 ## Commands
 
 | Command | What it does |
 |---|---|
 | `telegarr setup` | Change settings or sign in again |
+| `telegarr password` | Turn on the web UI, or change its password |
 | `telegarr status` | Version, state and the last log lines |
 | `telegarr logs` | Follow the log |
 | `update` or `telegarr update` | Install the latest version |
@@ -97,12 +116,13 @@ the first start are ignored.
   the share is really mounted, so don't delete it.
 - **Different paths:** if Radarr or Sonarr sees the same folder at another path, setup asks for it.
 - **Protected channels:** Telegram doesn't allow forwarding from channels that restrict saving.
-- **Free space:** downloads stop when less than 20 GB would be left. Change `min_free_gb` in
-  `/var/lib/telegarr/config.json`, then run `systemctl restart telegarr`.
+- **Free space:** downloads stop when less than 20 GB would be left. You can change that under
+  Settings in the web UI.
 
 ## Feedback
 
 Please open an [issue](https://github.com/SeZMehK/Telegarr/issues). Never post your `config.json` or
 a `.session` file.
 
-Telegarr isn't affiliated with Telegram, Radarr or Sonarr. Released under the [MIT license](LICENSE).
+Telegarr isn't affiliated with Telegram, Radarr or Sonarr. Released under the [MIT license](LICENSE). The bundled
+fonts, Chakra Petch and IBM Plex Sans, are under the SIL Open Font License.

@@ -2,6 +2,17 @@
 
 Version format: MAJOR.MINOR.PATCH. Every update gets a new number.
 
+## 0.2.0 — 2026-12-24
+- Web UI on port 8990: activity with live progress, history, settings, health checks and the log.
+  It works on phones too. It stays off until you set a password with `telegarr password`
+- Needs attention: search your library, pick the right movie or episode, and import it from there
+- **Changed:** automatic imports never replace an existing file. Before, Radarr or Sonarr could still
+  replace one when they recognised the exact name and saw an upgrade. Those videos now wait under
+  Needs attention, where replacing a file takes a clear yes
+- Downloads can be cancelled, and failed ones retried
+- Changing the watched channel in `telegarr setup` no longer mixes up the two channels' messages
+- No more locale warnings during install and update
+
 ## 0.1.1 — 2026-12-24
 - Proxmox script: use the Debian template that matches the host's processor. It could pick the ARM
   one on an Intel or AMD host, and the container then failed to start

@@ -24,7 +24,7 @@ MOUNT_CT="${MOUNT_CT:-}"
 GITHUB_FP="SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU"
 
 die() { echo "STOPPED: $*" >&2; exit 1; }
-in_ct() { pct exec "$CTID" -- "$@"; }
+in_ct() { pct exec "$CTID" -- env LC_ALL=C.UTF-8 "$@"; }
 
 [ "$(id -u)" = 0 ] || die "run this as root"
 command -v pct >/dev/null || die "pct not found. Run this on the Proxmox host, not in a container"

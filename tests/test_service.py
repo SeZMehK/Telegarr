@@ -1,149 +1,16 @@
 """The whole path from a forwarded message to an import, with a fake Telegram and Radarr/Sonarr."""
 import asyncio
-import json
 import os
 import threading
 import time
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace as NS
-from urllib.parse import parse_qs, urlparse
 
 import pytest
+from fakes import forward, real_sleep
 
-from telegarr import service, setup
-from telegarr.arr import Arr
-
-real_sleep = asyncio.sleep
-
-
-class FakeArr(BaseHTTPRequestHandler):
-    def log_message(self, *a):
-        pass
-
-    def reply(self, obj, code=200):
-        body = json.dumps(obj).encode()
-        self.send_response(code)
-        self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
-
-    def do_GET(self):
-        w = self.server.world
-        if w.errors:
-            w.errors -= 1
-            return self.reply({}, 503)
-        url = urlparse(self.path)
-        query = {k: v[0] for k, v in parse_qs(url.query).items()}
-        what = url.path.split("/api/v3/")[1]
-        if what == "system/status":
-            return self.reply({"appName": "Radarr", "version": "6"})
-        if what == "filesystem":
-            return self.reply({"directories": [{"name": "movies"}]})
-        if what == "movie":
-            return self.reply(w.movies)
-        if what == "series":
-            return self.reply(w.series)
-        if what.startswith("command"):
-            return self.reply({"id": 1, "status": "completed"})
-        assert query["folder"].startswith("/app/"), "the app must get its own path"
-        items = []
-        for f in w.local(query["folder"]).iterdir():
-            name = f.stem
-            i = {"path": f"{query['folder']}/{f.name}", "folderName": name, "quality": {},
-                 "languages": [{"id": 0}], "rejections": []}
-            if "Known" in name:
-                i["movie"] = w.movies[0]
-            if "Reject" in name:
-                i["rejections"] = [{"reason": "Not an upgrade"}]
-            if "Real.Show" in name or query.get("seriesId"):
-                i["series"] = w.series[0]
-                i["episodes"] = [{"id": 7, "seasonNumber": 1, "episodeNumber": 5, "hasFile": "E09" in name}]
-            items.append(i)
-        self.reply(items)
-
-    def do_POST(self):
-        w = self.server.world
-        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-        w.imports.append(body)
-        for f in body["files"]:
-            if "Stuck" not in f["path"]:
-                os.remove(w.local(f["path"]))
-        self.reply({"id": 1, "status": "queued"})
-
-
-class FakeTelegram:
-    def __init__(self):
-        self.messages, self.status, self.next_id = [], {}, 900
-        self.downloads = self.broken = 0
-
-    async def get_messages(self, channel, ids=None, limit=0, min_id=0):
-        if ids:
-            return next((m for m in self.messages if m.id == ids), None)
-        return [m for m in reversed(self.messages) if m.id > min_id]
-
-    async def send_message(self, channel, text, reply_to, parse_mode):
-        self.next_id += 1
-        self.status[self.next_id] = [reply_to, text]
-        return NS(id=self.next_id)
-
-    async def edit_message(self, channel, sid, text, parse_mode):
-        self.status[sid].append(text)
-
-    async def download_media(self, msg, file, progress_callback):
-        self.downloads += 1
-        if self.broken:
-            self.broken -= 1
-            file.write(b"1")
-        else:
-            file.write(b"12345")
-
-    def last(self, mid):
-        return next(v[-1] for v in self.status.values() if v[0] == mid)
-
-
-@pytest.fixture
-def world(tmp_path, monkeypatch):
-    server = ThreadingHTTPServer(("127.0.0.1", 0), FakeArr)
-    w = NS(imports=[], errors=0, tg=FakeTelegram(), root=tmp_path,
-           local=lambda p: tmp_path / p.removeprefix("/app/"),
-           movies=[{"id": 1, "title": "Known", "year": 2024},
-                   {"id": 2, "title": "Adventures", "year": 2026, "originalLanguage": {"id": 9}},
-                   {"id": 3, "title": "Has File", "year": 2020, "hasFile": True}],
-           series=[{"id": 5, "title": "Real Show"}])
-    server.world = w
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    monkeypatch.setattr(service, "STATE", tmp_path / "state.json")
-    monkeypatch.setattr(service.asyncio, "sleep", lambda s: real_sleep(0.01))
-    url = f"http://127.0.0.1:{server.server_port}"
-    for d in ("movies", "tv"):
-        assert setup.prepare_folder(str(tmp_path / d)) is None
-
-    def drop(sonarr=True):
-        d = service.Drop(w.tg, 1, Arr("Radarr", url, "k", tmp_path / "movies", "/app/movies"),
-                         Arr("Sonarr", url, "k", tmp_path / "tv", "/app/tv") if sonarr else None, 0)
-        if d.state.d["baseline"] is None:
-            d.state.d["baseline"] = 10
-        return d
-    w.drop, w.url = drop, url
-    yield w
-    server.shutdown()
-
-
-def forward(w, drop, mid, name, size=5):
-    w.tg.messages.append(NS(id=mid, message="", document=1, media=1,
-                            file=NS(name=name, mime_type="video/x-matroska", ext=".mkv", size=size)))
-
-    async def go():
-        await drop.catch_up()
-        worker = asyncio.ensure_future(drop.worker())
-        for _ in range(2000):
-            if not drop.queued:
-                break
-            await real_sleep(0.01)
-        worker.cancel()
-        assert not drop.queued
-    asyncio.run(go())
+from telegarr import service, setup, storage
+from telegarr.arr import guess_title, search
 
 
 @pytest.mark.parametrize("name,want", [
@@ -154,6 +21,7 @@ def forward(w, drop, mid, name, size=5):
     ("NoYear.mkv", "no year"),
     ("Known Reject 2024.mkv", "won't import it: Not an upgrade"),
     ("Known Stuck 2024.mkv", "didn't move"),
+    ("Real.Show.S01E09.mkv", "already has a file"),
     ("Real.Show.S01E05.mkv", "Imported: Real Show S01E05"),
     ("Reel Show S01E06.mkv", "Imported: Real Show S01E05 (close spelling"),
     ("Reel Show S01E09.mkv", "already has a file"),
@@ -235,12 +103,12 @@ def test_tidy_only_removes_empty_folders(world):
     (base / "full/keep.mkv").write_text("x")
     for n in ("empty", "full", ".incoming"):
         os.utime(base / n, (0, 0))
-    service.tidy([str(base)])
+    storage.tidy([str(base)])
     assert sorted(p.name for p in base.iterdir()) == [".incoming", ".telegarr-storage", "full"]
 
 
 def test_setup_refuses_unmounted_parent(tmp_path):
-    assert "mounted" in setup.prepare_folder(str(tmp_path / "missing/folder"))
+    assert "mounted" in storage.prepare_folder(str(tmp_path / "missing/folder"))
 
 
 def test_setup_questions(world, monkeypatch, capsys):
@@ -253,3 +121,74 @@ def test_setup_questions(world, monkeypatch, capsys):
                    "radarr_local_dir": str(world.root / "movies"), "radarr_app_dir": "/app/movies"}
     out = capsys.readouterr().out
     assert "Radarr sees it too" in out and "Is the storage mounted?" in out and "secret" not in out
+
+
+@pytest.mark.parametrize("name", ["Known (2024) 2160p.mkv", "Knownn (2024).mkv", "Real.Show.S01E09.mkv", "Reel Show S01E09.mkv"])
+def test_automatic_imports_never_replace_a_file(world, name):
+    """Even when Radarr or Sonarr has no objection because it thinks the new file is better."""
+    world.movies[0]["hasFile"] = True
+    d = world.drop()
+    forward(world, d, 11, name)
+    assert world.imports == []
+    assert "never replaces" in world.tg.last(11)
+    assert d.view()["attention"][0]["downloaded"]
+
+
+def test_history_and_attention(world):
+    d = world.drop()
+    forward(world, d, 11, "Nope (2021).mkv")
+    forward(world, d, 12, "Known 2024.mkv")
+    v = d.view()
+    assert [a["id"] for a in v["attention"]] == [11] and v["attention"][0]["guess"] == "Nope"
+    assert v["history"][0]["title"] == "Known (2024)" and v["history"][0]["how"] == "Exact name"
+    assert world.drop().view() == v                   # both survive a restart
+    world.movies.append({"id": 4, "title": "Nope", "year": 2021})
+    forward(world, d, 13, "Nope (2021).mkv")          # forwarding it again settles the first one
+    assert d.view()["attention"] == []
+
+
+def test_cancel(world):
+    d = world.drop()
+    started = asyncio.Event()
+
+    async def slow(msg, file, progress_callback):
+        file.write(b"1")
+        started.set()
+        await real_sleep(30)
+    world.tg.download_media = slow
+    for i in (11, 12):
+        world.tg.messages.append(NS(id=i, message="", document=1, media=1, file=NS(
+            name=f"Known {i} 2024.mkv", mime_type="video/x-matroska", ext=".mkv", size=5)))
+
+    async def go():
+        await d.catch_up()
+        worker = asyncio.ensure_future(d.worker())
+        await started.wait()
+        await d.cancel(12)                            # still queued
+        await d.cancel(11)                            # downloading
+        while d.queued:
+            await real_sleep(0.01)
+        with pytest.raises(service.Refused):
+            await d.cancel(11)
+        assert not worker.done()
+        worker.cancel()
+    asyncio.run(go())
+    assert world.tg.last(11).startswith("Cancelled") and world.tg.last(12).startswith("Cancelled")
+    assert not list((world.root / "movies/.incoming").iterdir())
+    assert {11, 12} <= set(world.drop().state.d["done"])
+
+
+def test_new_channel_starts_fresh(world):
+    d = world.drop()
+    forward(world, d, 11, "Known 2024.mkv")
+    d.state.use_channel(-1001, 50)                    # state from 0.1.x: no channel noted yet
+    assert d.state.d["baseline"] == 10 and 11 in d.state.d["done"]
+    d.state.use_channel(-1002, 3)
+    assert d.state.d["baseline"] == 3 and d.state.d["done"] == [] and d.state.d["history"]
+
+
+def test_search_and_guess():
+    movies = [{"title": "Other"}, {"title": "The Known World"}, {"title": "Known"}, {"title": "Knowm"}]
+    assert [m["title"] for m in search(movies, "known")] == ["Known", "The Known World", "Knowm"]
+    assert guess_title("[AB] Real.Show.S01E05.1080p") == "Real Show"
+    assert guess_title("Some.Movie.(2021).1080p") == "Some Movie"
