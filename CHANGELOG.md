@@ -2,6 +2,12 @@
 
 Version format: MAJOR.MINOR.PATCH. Every update gets a new number.
 
+## 0.2.1 — 2026-12-24
+- **Important fix:** picking a movie or episode by hand acted on the files already in the library instead
+  of the new download. Replacing a movie failed, and picking an episode could have changed other episodes
+  of that show. Telegarr now refuses to import anything outside its own download folder
+- Close-spelling matches work again: they failed for the same reason
+
 ## 0.2.0 — 2026-12-24
 - Web UI on port 8990: activity with live progress, history, settings, health checks and the log.
   It works on phones too. It stays off until you set a password with `telegarr password`

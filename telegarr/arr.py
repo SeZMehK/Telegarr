@@ -73,14 +73,27 @@ class Arr:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.loads(r.read() or b"null")
 
-    def scan(self, folder, **extra):
-        q = urllib.parse.urlencode({"folder": self.to_app(folder), **extra, "filterExistingFiles": "true"},
+    def scan(self, folder):
+        """The videos in one of our download folders. Never add movieId or seriesId here: Radarr and
+        Sonarr then ignore the folder, and list the files already in the library instead."""
+        q = urllib.parse.urlencode({"folder": self.to_app(folder), "filterExistingFiles": "true"},
                                    quote_via=urllib.parse.quote)
         items = self.call("GET", f"manualimport?{q}") or []
         return [i for i in items if not any("sample" in r.lower() for r in reasons(i))]
 
+    def ours(self, folder):
+        """The one video in a download folder, for when we already know what it is."""
+        items = self.scan(folder)
+        if len(items) != 1:
+            raise Attention(f"{self.name} found {len(items) or 'no'} videos in the folder. It should be exactly one.")
+        return items[0]
+
     def do_import(self, files):
         """Ask for the import, wait for it, and check the files really left the folder."""
+        for f in files:
+            # Last line of defence: only ever import what Telegarr downloaded, never a library file
+            if not f["path"].startswith(self.app_dir + "/") or "/../" in f["path"]:
+                raise Attention(f"{self.name} pointed at a file outside the download folder, so nothing was imported.")
         cmd = self.call("POST", "command",
                         {"name": "ManualImport", "importMode": "move", "files": files})
         deadline = time.monotonic() + 1800
@@ -197,11 +210,7 @@ def import_movie(radarr, folder):
         raise Attention(f"{title} ({year}) isn't in Radarr. Add it there, then forward the video again.")
     score, label, m = best
     refuse_replacing_movie(radarr, m["id"], label)
-    files = [file_entry(i, m.get("originalLanguage"), movieId=m["id"])
-             for i in radarr.scan(folder, movieId=m["id"])]
-    if not files:
-        raise Attention(f"Radarr returned no importable file for {label}.")
-    radarr.do_import(files)
+    radarr.do_import([file_entry(radarr.ours(folder), m.get("originalLanguage"), movieId=m["id"])])
     return label, f"Close spelling, {round(score * 100)}%"
 
 
@@ -247,32 +256,25 @@ def import_episode(sonarr, folder):
     if not best:
         raise Attention(f"{title} isn't in Sonarr. Add it there, then forward the video again.")
     score, label, s = best
-    files, labels = [], []
-    why = "Sonarr returned no importable file."
-    for i in sonarr.scan(folder, seriesId=s["id"]):
-        eps = i.get("episodes") or []
-        if not eps:
-            why = "Sonarr couldn't work out which episode it is. Pick it yourself in the web UI, or use Manual Import."
-        else:
-            refuse_replacing_episodes(sonarr, [e["id"] for e in eps], f"{label} {ep_label(eps)}")
-            files.append(file_entry(i, s.get("originalLanguage"), seriesId=s["id"],
-                                    episodeIds=[e["id"] for e in eps]))
-            labels.append(ep_label(eps))
-    if not files:
-        raise Attention(f"Looks like {label}. {why}")
-    sonarr.do_import(files)
-    return f"{label} {','.join(labels)}", f"Close spelling, {round(score * 100)}%"
+    item = sonarr.ours(folder)
+    # Ask Sonarr which episode the file is, now that we can tell it the show
+    asked = sonarr.call("POST", "manualimport", [{
+        "path": item["path"], "seriesId": s["id"], "episodeIds": [], "quality": item.get("quality"),
+        "languages": item.get("languages") or [], "releaseGroup": item.get("releaseGroup")}])
+    eps = (asked[0].get("episodes") if asked else None) or []
+    if not eps:
+        raise Attention(f"Looks like {label}. Sonarr couldn't work out which episode it is. "
+                        "Pick it yourself in the web UI, or use Manual Import.")
+    refuse_replacing_episodes(sonarr, [e["id"] for e in eps], f"{label} {ep_label(eps)}")
+    sonarr.do_import([file_entry(item, s.get("originalLanguage"), seriesId=s["id"], episodeIds=[e["id"] for e in eps])])
+    return f"{label} {ep_label(eps)}", f"Close spelling, {round(score * 100)}%"
 
 
 # ---------------------------------------------------------------- picked by a person
 
 def pick_movie(radarr, folder, movie_id):
     m = radarr.call("GET", f"movie/{movie_id}")
-    files = [file_entry(i, m.get("originalLanguage"), movieId=m["id"])
-             for i in radarr.scan(folder, movieId=m["id"])]
-    if not files:
-        raise Attention("Radarr found no video file in the folder.")
-    radarr.do_import(files)
+    radarr.do_import([file_entry(radarr.ours(folder), m.get("originalLanguage"), movieId=m["id"])])
     return f"{m['title']} ({m['year']})", "You picked it"
 
 
@@ -281,11 +283,7 @@ def pick_episode(sonarr, folder, series_id, episode_id):
     ep = sonarr.call("GET", f"episode/{episode_id}")
     if ep.get("seriesId") != s["id"]:
         raise Attention("That episode belongs to another show.")
-    files = [file_entry(i, s.get("originalLanguage"), seriesId=s["id"], episodeIds=[ep["id"]])
-             for i in sonarr.scan(folder, seriesId=s["id"])]
-    if not files:
-        raise Attention("Sonarr found no video file in the folder.")
-    sonarr.do_import(files)
+    sonarr.do_import([file_entry(sonarr.ours(folder), s.get("originalLanguage"), seriesId=s["id"], episodeIds=[ep["id"]])])
     return f"{s['title']} {ep_label([ep])}", "You picked it"
 
 
