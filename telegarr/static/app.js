@@ -3,7 +3,7 @@
 const root = document.getElementById("app");
 const PAGES = [["activity", "Activity"], ["attention", "Attention"], ["history", "History"],
                ["settings", "Settings"], ["system", "System"]];
-let page = "activity", state = null, shown = "", note = null, filter = "All", timer = null;
+let page = "activity", tab = "apps", state = null, shown = "", note = null, filter = "All", timer = null;
 let picker = null;      // the open "choose" panel: {id, app, q, results, show, episodes, pick, confirm}
 
 function h(tag, props, ...children) {
@@ -86,9 +86,11 @@ function drawNote() {
 }
 
 function open(id) {
+  if (!PAGES.some((p) => p[0] === id)) id = "activity";
   page = id; note = null; picker = null; shown = "";
+  if (location.hash.slice(1) !== id) location.hash = id;
   drawNote(); draw(); window.scrollTo(0, 0);
-  if (id === "settings") settings();
+  if (id === "settings") tab === "connect" ? connect() : settings();
   if (id === "system") system();
 }
 
@@ -269,36 +271,96 @@ function confirmBox(p) {
 
 // ---------------------------------------------------------------- settings
 
+function field(label, value, props) {
+  const i = h("input", {type: "text", autocomplete: "off", spellcheck: "false", ...props});
+  i.value = value;
+  return [i, h("label", {}, label, i)];
+}
+
+function tick(label, on) {
+  const i = h("input", {type: "checkbox"}); i.checked = on;
+  return [i, h("label", {class: "check"}, i, label)];
+}
+
+function tester(run) {
+  const result = h("span", {role: "status"});
+  const row = h("div", {class: "acts middle"}, h("button", {type: "button", onclick: async (e) => {
+    const b = e.currentTarget; b.disabled = true; result.className = "soft"; result.textContent = "Testing…";
+    try { result.textContent = (await run()).message; result.className = "good"; }
+    catch (err) { result.textContent = err.message; result.className = "bad"; }
+    b.disabled = false;
+  }}, "Test"), result);
+  return row;
+}
+
+// Hides an app's fields while it is switched off
+function follows(box, ...parts) {
+  const set = () => parts.forEach((p) => { p.style.display = box.checked ? "" : "none"; });
+  box.addEventListener("change", set); set();
+}
+
+const tabs = () => h("div", {class: "tabs", role: "group", "aria-label": "Settings"}, [["apps", "Apps"], ["connect", "Connect"]].map(([id, label]) =>
+  h("button", {type: "button", "aria-pressed": String(tab === id), onclick: () => { tab = id; open("settings"); }}, label)));
+
+async function connect() {
+  body(tabs(), h("p", {class: "soft"}, "Loading…"));
+  let s;
+  try { s = await api("connect"); } catch (e) { return tell(e.message, true); }
+  if (page !== "settings" || tab !== "connect") return;
+  const forms = {};
+  const [link, linkL] = field("Address to link to in alerts", s.link || location.origin, {inputmode: "url"});
+  const section = (id, name, where) => {
+    const c = s[id];
+    const [on, onL] = tick(`Send alerts to ${name}`, c.on);
+    const [url, urlL] = field("Webhook address", "", {type: "password", autocomplete: "new-password",
+      placeholder: c.has_url ? "Saved. Paste a new one to change it" : where});
+    const picks = Object.entries(s.triggers).map(([t, label]) => [t, ...tick(label, c.triggers.includes(t))]);
+    const when = h("fieldset", {}, h("legend", {}, "Tell me about"), picks.map((p) => p[2]));
+    const [user, userL] = field("Name to post as", c.username || "", {maxlength: "80", placeholder: "Leave empty to use the webhook's own name"});
+    const [avatar, avatarL] = field("Avatar", c.avatar || "", {inputmode: "url", placeholder: "Web address of a picture, or empty for the webhook's own"});
+    const look = id === "discord" && h("div", {class: "grid"}, userL, avatarL);
+    const values = forms[id] = () => ({on: on.checked, url: url.value, triggers: picks.filter((p) => p[1].checked).map((p) => p[0]),
+      ...(look && {username: user.value, avatar: avatar.value})});
+    const test = tester(() => api("connect/test", {service: id, ...values(), link: link.value}));
+    follows(on, urlL, ...(look ? [look] : []), when, test);
+    return h("section", {class: "panel"}, h("h2", {}, name), onL, urlL, look, when, test);
+  };
+  body(tabs(),
+    section("discord", "Discord", "Server Settings > Integrations > Webhooks"),
+    section("homeassistant", "Home Assistant", "http://192.0.2.10:8123/api/webhook/your-id"),
+    h("section", {class: "panel"}, h("h2", {}, "Link"), linkL,
+      h("p", {class: "soft"}, "Tapping an alert opens this address. It only works where you can reach Telegarr.")),
+    h("div", {class: "acts"}, h("button", {class: "main", type: "button", onclick: async (e) => {
+      const b = e.currentTarget; b.disabled = true;
+      try {
+        await api("connect", {discord: forms.discord(), homeassistant: forms.homeassistant(), link: link.value});
+        await connect(); tell("Alerts saved.");
+      } catch (err) { tell(err.message, true); b.disabled = false; }
+      window.scrollTo(0, 0);
+    }}, "Save alerts")));
+}
+
 async function settings() {
-  body(h("p", {class: "soft"}, "Loading…"));
+  body(tabs(), h("p", {class: "soft"}, "Loading…"));
   let s;
   try { s = await api("settings"); } catch (e) { return tell(e.message, true); }
-  if (page !== "settings") return;
+  if (page !== "settings" || tab !== "apps") return;
   const forms = {};
-  const field = (label, value, props) => { const i = h("input", {type: "text", autocomplete: "off", spellcheck: "false", ...props}); i.value = value; return [i, h("label", {}, label, i)]; };
   const section = (name, port) => {
     const a = s[name.toLowerCase()];
-    const on = h("input", {type: "checkbox"}); on.checked = a.on;
+    const [on, onL] = tick(`Use ${name}`, a.on);
     const [url, urlL] = field("Address", a.url, {placeholder: `http://192.0.2.10:${port}`, inputmode: "url"});
     const [key, keyL] = field("API key", "", {type: "password", autocomplete: "new-password", placeholder: a.has_key ? "Saved. Type a new one to change it" : "From Settings > General"});
     const [local, localL] = field("Download folder", a.local_dir);
     const [seen, seenL] = field(`Same folder, as ${name} sees it`, a.app_dir, {placeholder: "Leave empty if it's the same"});
-    const result = h("span", {role: "status"});
     const values = forms[name.toLowerCase()] = () => ({on: on.checked, url: url.value, key: key.value, local_dir: local.value, app_dir: seen.value});
     const fields = h("div", {class: "grid"}, urlL, keyL, localL, seenL);
-    const test = h("div", {class: "acts row"}, h("button", {type: "button", onclick: async (e) => {
-      const b = e.currentTarget; b.disabled = true; result.className = "soft"; result.textContent = "Testing…";
-      try { result.textContent = (await api("settings/test", {app: name, ...values()})).message; result.className = "good"; }
-      catch (err) { result.textContent = err.message; result.className = "bad"; }
-      b.disabled = false;
-    }}, "Test"), result);
-    test.style.justifyContent = "flex-start";
-    const toggle = () => { fields.hidden = test.hidden = !on.checked; fields.style.display = test.style.display = on.checked ? "" : "none"; };
-    on.addEventListener("change", toggle); toggle();
-    return h("section", {class: "panel"}, h("h2", {}, name), h("label", {class: "check"}, on, `Use ${name}`), fields, test);
+    const test = tester(() => api("settings/test", {app: name, ...values()}));
+    follows(on, fields, test);
+    return h("section", {class: "panel"}, h("h2", {}, name), onL, fields, test);
   };
   const [free, freeL] = field("Free space to keep, in GB", s.min_free_gb, {type: "number", min: "0"});
-  body(section("Radarr", 7878), section("Sonarr", 8989),
+  body(tabs(), section("Radarr", 7878), section("Sonarr", 8989),
     h("section", {class: "panel"}, h("h2", {}, "Downloads"), h("div", {class: "grid"}, freeL)),
     h("section", {class: "panel"}, h("h2", {}, "Telegram"),
       h("p", {}, `Watching “${s.channel}”.`),
@@ -348,9 +410,10 @@ async function system() {
 async function start() {
   try { state = await api("state"); }
   catch (e) { if (e.message !== "signed out") login(e.message); return; }
-  frame(); open(page);
+  frame(); open(location.hash.slice(1));
   clearInterval(timer);
   timer = setInterval(() => { if (!document.hidden) refresh(); }, 2000);
 }
+window.addEventListener("hashchange", () => { if (state && location.hash.slice(1) !== page) open(location.hash.slice(1)); });
 document.addEventListener("visibilitychange", () => { if (!document.hidden && timer) refresh(); });
 start();
