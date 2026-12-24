@@ -24,3 +24,28 @@ def write_private(path, data):
 
 def load_config():
     return json.loads(CONFIG.read_text(encoding="utf-8")) if CONFIG.exists() else {}
+
+
+# ---------------------------------------------------------------- the Radarrs and Sonarrs
+
+FIELDS = ("url", "key", "local_dir", "app_dir")
+
+
+def app_list(cfg):
+    """[{id, name, kind, url, key, local_dir, app_dir}]. Up to 0.5.0 there was one of each, in flat settings."""
+    if "apps" in cfg:
+        return cfg["apps"]
+    return [{"id": k, "name": k.capitalize(), "kind": k, **{f: cfg.get(f"{k}_{f}") or "" for f in FIELDS}}
+            for k in ("radarr", "sonarr") if cfg.get(f"{k}_url")]
+
+
+def set_apps(cfg, apps):
+    """Also keeps the old flat settings up to date, so going back to an older version still works."""
+    cfg["apps"] = apps
+    for k in ("radarr", "sonarr"):
+        first = next((a for a in apps if a["kind"] == k), None)
+        for f in FIELDS:
+            if first:
+                cfg[f"{k}_{f}"] = first[f]
+            else:
+                cfg.pop(f"{k}_{f}", None)

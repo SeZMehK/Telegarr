@@ -2,16 +2,25 @@
 import asyncio
 import json
 
-from fakes import forward
+from fakes import forward, real_sleep
 from webui import PASSWORD, H, NSLog
 
-from telegarr import auth, setup, web
+from telegarr import auth, service, setup, web
 from telegarr.auth import check_password, hash_password
 
 
 async def settle(d):
-    while d.busy:
-        await asyncio.sleep(0.01)
+    """Let everything in the queue finish."""
+    d.wake = asyncio.Event()
+    worker = asyncio.ensure_future(d.worker())
+    while d.busy or d.queued:
+        await real_sleep(0.01)
+    worker.cancel()
+
+
+async def post(c, path, **data):
+    r = await c.post("/api/" + path, json=data, headers=H)
+    return r.status, await r.json()
 
 
 def test_password_hash():
@@ -62,15 +71,20 @@ def test_pick_a_movie(ui):
     forward(ui, ui.d, 11, "Nope (2021).mkv")
 
     async def steps(c):
-        found = await (await c.get("/api/movies?q=adv")).json()
+        found = await (await c.get("/api/library?app=radarr&q=adv")).json()
         assert found == [{"id": 2, "title": "Adventures", "year": 2026, "has_file": False}]
-        assert (await c.post("/api/pick", json={"id": 11, "movie": 2}, headers=H)).status == 200
+        assert (await c.get("/api/library?app=gone")).status == 400
+        for wrong in ({"app": "sonarr", "movie": 2}, {"app": "radarr", "show": 5, "episodes": [7]},
+                      {"app": "sonarr", "show": 5, "episodes": []}, {"app": "gone", "movie": 2}):
+            assert (await post(c, "pick", id=11, **wrong))[0] == 400
+        assert await post(c, "pick", id=11, app="radarr", movie=2) == (200, {"label": "Adventures (2026)", "queued": True})
+        assert (await post(c, "pick", id=11, app="radarr", movie=2))[0] == 400      # only once
         await settle(ui.d)
         s = await (await c.get("/api/state")).json()
         assert s["attention"] == [] and s["history"][0]["title"] == "Adventures (2026)"
         assert s["history"][0]["how"] == "You picked it"
     ui.run(steps)
-    assert ui.imports[0]["files"][0]["movieId"] == 2
+    assert ui.imports[0]["files"][0]["movieId"] == 2 and ui.tg.downloads == 1
     assert ui.tg.last(11) == "Imported: Adventures (2026) (you picked it)"
 
 
@@ -78,11 +92,11 @@ def test_replacing_needs_a_clear_yes(ui):
     forward(ui, ui.d, 11, "Has File (2020).mkv")
 
     async def steps(c):
-        r = await c.post("/api/pick", json={"id": 11, "movie": 3}, headers=H)
-        assert r.status == 409 and (await r.json())["replace"] is True
-        r = await c.post("/api/pick", json={"id": 11, "movie": 3, "replace": "yes"}, headers=H)
-        assert r.status == 409 and ui.imports == []
-        assert (await c.post("/api/pick", json={"id": 11, "movie": 3, "replace": True}, headers=H)).status == 200
+        status, out = await post(c, "pick", id=11, app="radarr", movie=3)
+        assert status == 409 and out["match"]["current"] == "WEBDL-720p, 1.50 GB"
+        assert (await post(c, "pick", id=11, app="radarr", movie=3, replace="yes"))[0] == 409
+        assert ui.imports == [] and ui.tg.downloads == 0
+        assert (await post(c, "pick", id=11, app="radarr", movie=3, replace=True))[0] == 200
         await settle(ui.d)
     ui.run(steps)
     assert [(f["movieId"], f["path"]) for f in ui.imports[0]["files"]] == [
@@ -93,23 +107,64 @@ def test_pick_an_episode(ui):
     forward(ui, ui.d, 11, "Other Thing S01E01.mkv")
 
     async def steps(c):
-        assert (await (await c.get("/api/shows?q=real")).json())[0]["id"] == 5
-        eps = await (await c.get("/api/episodes?show=5")).json()
+        assert (await (await c.get("/api/library?app=sonarr&q=real")).json())[0]["id"] == 5
+        eps = await (await c.get("/api/episodes?app=sonarr&show=5")).json()
         assert [(e["label"], e["has_file"]) for e in eps] == [("S01E09", True), ("S01E05", False)]
-        assert (await c.post("/api/pick", json={"id": 11, "movie": 1}, headers=H)).status == 400
-        assert (await c.post("/api/pick", json={"id": 11, "show": 5, "episode": 7}, headers=H)).status == 200
+        assert (await post(c, "pick", id=11, app="sonarr", show=5, episodes=[7]))[0] == 200
         await settle(ui.d)
     ui.run(steps)
     assert [(f["episodeIds"], f["path"]) for f in ui.imports[0]["files"]] == [
         ([7], "/app/tv/Other Thing S01E01/Other Thing S01E01.mkv")]
 
 
+def test_an_episode_must_belong_to_the_show(ui):
+    ui.sonarr.series.append({"id": 6, "title": "Second", "year": 2020})
+    forward(ui, ui.d, 11, "Other Thing S01E01.mkv")
+
+    async def steps(c):
+        status, out = await post(c, "pick", id=11, app="sonarr", show=6, episodes=[7])
+        assert status == 400 and "another show" in out["error"]
+    ui.run(steps)
+
+
+def test_add_a_movie(ui):
+    forward(ui, ui.d, 11, "Nope (2021) 1080p.mkv")
+
+    async def steps(c):
+        found = await (await c.get("/api/lookup?app=radarr&q=nope")).json()
+        assert [(m["key"], m["title"], m["in_library"]) for m in found] == [(77, "Nope", None)]
+        have = await (await c.get("/api/choices?app=radarr")).json()
+        assert [f["path"] for f in have["folders"]] == ["/media/One", "/media/Two"]
+        add = {"id": 11, "app": "radarr", "key": 77, "folder": "/media/Two", "profile": 4}
+        assert (await post(c, "add", **{**add, "folder": "/etc"}))[0] == 400
+        assert (await post(c, "add", **{**add, "id": 99}))[0] == 400 and ui.radarr.added == []
+        assert await post(c, "add", **add) == (200, {"label": "Nope (2021)", "queued": True})
+        await settle(ui.d)
+        assert (await (await c.get("/api/lookup?app=radarr&q=nope")).json())[0]["in_library"]
+    ui.run(steps)
+    assert ui.radarr.added[0]["rootFolderPath"] == "/media/Two" and ui.tg.last(11).startswith("Imported: Nope (2021)")
+
+
+def test_add_a_show(ui):
+    forward(ui, ui.d, 11, "Other Thing S01E02.mkv")
+    forward(ui, ui.d, 12, "Other Thing S07E07.mkv")
+
+    async def steps(c):
+        add = {"app": "sonarr", "key": 88, "folder": "/media/One", "profile": 4}
+        assert (await post(c, "add", id=11, **add))[1]["label"] == "Other Thing S01E02"
+        status, out = await post(c, "add", id=12, **add)                 # added already, episode unknown
+        assert status == 200 and out == {"show": 51, "ready": True}
+        await settle(ui.d)
+    ui.run(steps)
+    assert len(ui.sonarr.added) == 1 and ui.imports[0]["files"][0]["episodeIds"] == [92]
+
+
 def test_retry_and_dismiss(ui):
-    forward(ui, ui.d, 11, "Nope (2021).mkv")
+    forward(ui, ui.d, 11, "Known Reject 2024.mkv")
 
     async def steps(c):
         assert (await c.post("/api/retry", json={"id": 11}, headers=H)).status == 200
-        assert [j.id for j in ui.d.pending] == [11]
+        await settle(ui.d)
     ui.run(steps)
     forward(ui, ui.d, 12, "Known 2024.mkv")
     assert ui.tg.downloads == 2                                      # the retry reused its download
@@ -118,32 +173,61 @@ def test_retry_and_dismiss(ui):
         assert (await c.post("/api/dismiss", json={"id": 11}, headers=H)).status == 200
         assert (await c.post("/api/dismiss", json={"id": 11}, headers=H)).status == 400
     ui.run(dismiss)
-    assert (ui.root / "movies/Nope (2021)/Nope (2021).mkv").exists()
+    assert (ui.root / "movies/Known Reject 2024/Known Reject 2024.mkv").exists()
 
 
 def test_settings(ui):
     async def steps(c):
         s = await (await c.get("/api/settings")).json()
-        assert "secret-key" not in json.dumps(s) and s["radarr"]["has_key"]
-        off = {"on": False}
-        good = {**s["radarr"], "key": ""}
-        r = await c.post("/api/settings/test", json={"app": "Radarr", **good}, headers=H)
-        assert (await r.json())["message"] == "Radarr 6 is connected and sees the folder."
-        # The saved key is never sent to a new address
-        moved = {**good, "url": "http://127.0.0.1:9"}
-        r = await c.post("/api/settings/test", json={"app": "Radarr", **moved}, headers=H)
-        assert r.status == 400 and "API key" in (await r.json())["error"]
+        assert "secret-key" not in json.dumps(s) and [a["id"] for a in s["apps"]] == ["radarr", "sonarr"]
+        old = {**s["apps"][0], "key": ""}
+        assert (await post(c, "apps/test", **old))[1]["message"] == "Radarr 6 is connected and sees the folder."
+        # The saved key is never sent to a new address, nor taken over by a new app
+        for change in ({"url": "http://127.0.0.1:9"}, {"id": None, "name": "New"}):
+            status, out = await post(c, "apps/test", **{**old, **change})
+            assert status == 400 and "API key" in out["error"]
         for url in ("file:///etc/passwd", "http://"):
-            assert (await c.post("/api/settings/test", json={"app": "Radarr", **good, "url": url, "key": "k"}, headers=H)).status == 400
-        assert (await c.post("/api/settings", json={"radarr": off, "sonarr": off, "min_free_gb": 5}, headers=H)).status == 400
-        assert (await c.post("/api/settings", json={"radarr": good, "sonarr": off, "min_free_gb": 5}, headers=H)).status == 200
-        assert ui.d.apps["Sonarr"] is None and ui.d.min_free == 5 * 1024**3
+            assert (await post(c, "apps/test", **{**old, "url": url, "key": "k"}))[0] == 400
+        assert "not Sonarr" in (await post(c, "apps/test", **{**old, "id": None, "kind": "sonarr", "name": "x", "key": "k"}))[1]["error"]
+        assert (await post(c, "settings", min_free_gb=-1))[0] == 400
+        assert (await post(c, "settings", min_free_gb=5))[0] == 200 and ui.d.min_free == 5 * 1024**3
         saved = json.loads(web.CONFIG.read_text())
-        assert saved["radarr_key"] == "secret-key" and "sonarr_url" not in saved and saved["web_password"]
+        assert saved["radarr_key"] == "secret-key" and saved["web_password"]
         assert oct(web.CONFIG.stat().st_mode)[-3:] == "600"
         r = await (await c.get("/api/system")).json()
         assert {x["name"]: x["ok"] for x in r["checks"]}["Radarr"] is True
     ui.run(steps)
+
+
+def test_several_apps(ui):
+    more = ui.start("radarr", "extra")
+
+    async def steps(c):
+        new = {"kind": "radarr", "name": "Radarr", "url": more.url, "key": "other-key",
+               "local_dir": str(ui.root / "extra"), "app_dir": "/app/extra"}
+        assert "already have one called" in (await post(c, "apps", **new))[1]["error"]
+        assert (await post(c, "apps", **{**new, "name": "Radarr 4K"}))[0] == 200
+        saved = json.loads(web.CONFIG.read_text())
+        assert [a["name"] for a in saved["apps"]] == ["Radarr", "Sonarr", "Radarr 4K"]
+        assert saved["radarr_key"] == "secret-key"                     # an older version still finds the first
+        extra = saved["apps"][2]["id"]
+        assert extra not in ("radarr", "sonarr") and [a.id for a in ui.d.apps] == ["radarr", "sonarr", extra]
+        await post(c, "apps", id=extra, name="Four K", url=more.url, key="", local_dir=new["local_dir"], app_dir="/app/extra")
+        state = await (await c.get("/api/state")).json()
+        assert state["apps"][2] == {"id": extra, "name": "Four K", "kind": "radarr"}
+        ui.d.pending.append(service.Job(1, "x", ".mkv", 1, {"app": extra}))
+        assert (await post(c, "apps/delete", id=extra))[0] == 400      # still in use
+        ui.d.pending.clear()
+        assert (await post(c, "apps/delete", id=extra))[0] == 200 and len(ui.d.apps) == 2
+        assert (await post(c, "apps/delete", id=extra))[0] == 400
+    ui.run(steps)
+
+
+def test_latest_version_says_why(monkeypatch):
+    def refuse(url, timeout):
+        raise web.urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+    monkeypatch.setattr(web.urllib.request, "urlopen", refuse)
+    assert "private" in web.latest_version()[1]
 
 
 def test_choosing_a_password(monkeypatch, tmp_path):

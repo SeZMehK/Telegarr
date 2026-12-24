@@ -2,6 +2,19 @@
 
 Version format: MAJOR.MINOR.PATCH. Every update gets a new number.
 
+## 0.6.0 — 2026-12-24
+- **Checks before downloading:** Telegarr looks in your library first. If you already have the video, it
+  asks before downloading and shows both copies side by side
+- **Add missing titles** from Needs attention: pick the title, folder and quality profile, and the video
+  downloads and imports by itself. Telegarr never makes Radarr or Sonarr search
+- **Several Radarrs and Sonarrs**, under Settings > Apps. A video goes to the one that has the title, and
+  Telegarr asks when more than one does. Your current settings carry over
+- Anime names like `[Group] Show - 05` work for shows that Sonarr has as anime
+- Episodes go to the show with exactly that name first. Before, Sonarr could pick another show that has
+  the name as a nickname
+- An import that worked but whose answer got lost is no longer reported as a problem
+- "Check for updates" says why it can't tell, as with a private repository
+
 ## 0.5.0 — 2026-12-24
 - The download panel shows the speed, how much is in, and about how long is left. It also says so when
   no data is coming in
@@ -21,6 +34,7 @@ Version format: MAJOR.MINOR.PATCH. Every update gets a new number.
   download fails, and, if you want, for every import. Each has a Test button
 - Choose the name and avatar that Telegarr posts with in Discord
 - Alerts link straight to the right page of the web UI
+
 ## 0.2.1 — 2026-12-24
 - **Important fix:** picking a movie or episode by hand acted on the files already in the library instead
   of the new download. Replacing a movie failed, and picking an episode could have changed other episodes

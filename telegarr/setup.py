@@ -6,7 +6,7 @@ from telethon import utils
 
 from .arr import Arr, app_sees_folder, check_app
 from .auth import MIN_LENGTH, forget_sessions, hash_password
-from .config import CONFIG, load_config, write_private
+from .config import CONFIG, app_list, load_config, set_apps, write_private
 from .storage import prepare_folder
 from .telegram import NotReady, find_channel, make_client
 
@@ -34,29 +34,32 @@ def ask_folder(prompt, old):
         print(f"  Problem: {problem}")
 
 
-def ask_app(cfg, name, what):
-    k = name.lower()
+def ask_app(cfg, kind, what):
+    apps = app_list(cfg)
+    old = next((a for a in apps if a["kind"] == kind), None)
+    name = old["name"] if old else kind.capitalize()
     print(f"\n--- {name} ({what}) ---")
     if not yes(f"Use {name}?", True):
-        for f in ("url", "key", "local_dir", "app_dir"):
-            cfg.pop(f"{k}_{f}", None)
+        set_apps(cfg, [a for a in apps if a is not old])
         return
+    new = {"id": kind, "name": name, "kind": kind, **(old or {})}
     while True:
-        url = ask(f"{name} address, like http://192.0.2.10:{7878 if k == 'radarr' else 8989}", cfg.get(f"{k}_url"))
+        url = ask(f"{name} address, like http://192.0.2.10:{7878 if kind == 'radarr' else 8989}", new.get("url"))
         if "://" not in url:
             url = "http://" + url
-        key = ask(f"{name} API key, from Settings > General (hidden as you type)", cfg.get(f"{k}_key"), secret=True)
-        app = Arr(name, url, key)
+        key = ask(f"{name} API key, from Settings > General (hidden as you type)", new.get("key"), secret=True)
+        app = Arr(name, url, key, kind=kind)
         try:
             print(f"  OK: {name} {check_app(app)}")
             break
         except ValueError as e:
             print(f"  {e}")
     print(f"Use a folder just for Telegarr, not one of your {name} library folders.")
-    local = ask_folder(f"Download folder for {what}", cfg.get(f"{k}_local_dir"))
-    seen = ask(f"The same folder as {name} sees it", cfg.get(f"{k}_app_dir") or local).rstrip("/")
-    cfg.update({f"{k}_url": app.url, f"{k}_key": key, f"{k}_local_dir": local, f"{k}_app_dir": seen})
-    sees = app_sees_folder(Arr(name, app.url, key, local, seen))
+    local = ask_folder(f"Download folder for {what}", new.get("local_dir"))
+    seen = ask(f"The same folder as {name} sees it", new.get("app_dir") or local).rstrip("/")
+    new.update(url=app.url, key=key, local_dir=local, app_dir=seen)
+    set_apps(cfg, [new if a is old else a for a in apps] if old else [*apps, new])
+    sees = app_sees_folder(Arr(name, app.url, key, local, seen, kind))
     if sees:
         print(f"  OK: {name} sees it too")
     elif sees is None:
@@ -89,9 +92,11 @@ async def password():
 async def setup():
     os.umask(0o007)
     cfg = load_config()
-    ask_app(cfg, "Radarr", "movies")
-    ask_app(cfg, "Sonarr", "TV episodes")
-    if not (cfg.get("radarr_url") or cfg.get("sonarr_url")):
+    ask_app(cfg, "radarr", "movies")
+    ask_app(cfg, "sonarr", "TV episodes")
+    if len(app_list(cfg)) > 2:
+        print("\nYour other Radarrs and Sonarrs stay as they are. Change them in the web UI.")
+    if not app_list(cfg):
         raise SystemExit("Telegarr needs at least one of Radarr or Sonarr.")
 
     print("\n--- Telegram ---")
