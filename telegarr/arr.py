@@ -72,6 +72,11 @@ class Arr:
         with urllib.request.urlopen(req, timeout=10) as r:
             return r.read(most)
 
+    def recycles(self):
+        """What happens to a file that gets replaced: {"bin": is there a Recycling Bin, "days": kept that long, 0 = for good}."""
+        c = self.call("GET", "config/mediamanagement", timeout=20)
+        return {"bin": bool(c.get("recycleBin")), "days": c.get("recycleBinCleanupDays") or 0}
+
     def library(self):
         """All its movies or shows. That's slow to fetch, so it is kept for half a minute."""
         at, items = self.cached

@@ -96,3 +96,4 @@ summary{cursor:pointer;min-height:32px;color:var(--soft)}details ul{margin:6px 0
 .events td{vertical-align:top}.events .message{width:100%}.events td:not(.message){white-space:nowrap}
 pre{margin:6px 0 0;max-height:300px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.6 ui-monospace,Consolas,Menlo,monospace;color:var(--soft)}
 a.button{display:inline-flex;align-items:center;min-height:44px;padding:0 12px;color:var(--mako-text);text-decoration:none}a.button:hover{text-decoration:underline}
+input[type=file]{padding:8px 12px;height:auto}

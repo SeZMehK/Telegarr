@@ -92,6 +92,8 @@ class FakeArr(BaseHTTPRequestHandler):
             return self.reply([{"path": "/media/One", "freeSpace": 5 * 2**40}, {"path": "/media/Two", "freeSpace": 2**40}])
         if what == "qualityprofile":
             return self.reply([{"id": 4, "name": "HD"}, {"id": 6, "name": "Any"}])
+        if what == "config/mediamanagement":
+            return self.reply({"recycleBin": me.bin, "recycleBinCleanupDays": 7})
         if what == "tag":
             return self.reply(me.tags)
         if what == "movie":
@@ -199,7 +201,7 @@ def world(tmp_path, monkeypatch):
         """One more Radarr or Sonarr. Returns (what it holds, the Arr for it)."""
         server = ThreadingHTTPServer(("127.0.0.1", 0), FakeArr)
         server.world = w
-        server.me = me = NS(kind=kind, app_dir=f"/app/{folder}", movies=[], series=[], episodes=[], web=[], added=[], drafts=[], posters={},
+        server.me = me = NS(kind=kind, app_dir=f"/app/{folder}", movies=[], series=[], episodes=[], web=[], added=[], drafts=[], posters={}, bin="",
                          tags=[{"id": 1, "label": "kids"}, {"id": 2, "label": "4k_hdr"}])
         me.__dict__.update(data)
         threading.Thread(target=server.serve_forever, daemon=True).start()

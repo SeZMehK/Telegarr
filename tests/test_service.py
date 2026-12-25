@@ -634,3 +634,89 @@ def test_download_hours(world, monkeypatch):
         worker.cancel()
     asyncio.run(go())
     assert [h["title"] for h in d.view()["history"]] == ["Adventures (2026)"] and [j.id for j in d.pending] == [11]
+
+
+# ---------------------------------------------------------------- episodes that aren't listed yet, dismissing, totals
+
+def test_unlisted_episodes_are_tried_again(world):
+    d = world.drop()
+    seen = alerts(d)
+    forward(world, d, 11, "Real.Show.S01E06.mkv")
+    forward(world, d, 12, "Real.Show.S01E09.mkv")     # there is a file for this one: never touched
+    a = d.state.d["attention"]["11"]
+    assert a["unlisted"] and "unlisted" not in d.state.d["attention"]["12"]
+
+    async def look(due=True):
+        d.asking = asyncio.Lock()
+        if due:
+            d.state.d["attention"]["11"]["next"] = 0
+        await d.look_for_episodes()
+        await finish(d)
+    asyncio.run(look(due=False))
+    assert "looked" not in a and world.imports == []
+    asyncio.run(look())
+    assert a["looked"] and a["next"] > time.time() + 5 * 3600 and len(seen) == 2       # no new alert either
+    world.errors = 9
+    asyncio.run(look())
+    assert time.time() < a["next"] < time.time() + 3700 and "11" in d.state.d["attention"]
+    world.errors = 0
+    world.sonarr.episodes.append({"id": 20, "seriesId": 5, "seasonNumber": 1, "episodeNumber": 6, "hasFile": False})
+    asyncio.run(look())
+    assert world.tg.last(11) == "Imported: Real Show S01E06" and list(d.state.d["attention"]) == ["12"]
+
+
+def test_an_unlisted_episode_that_got_a_file_elsewhere(world):
+    d = world.drop()
+    forward(world, d, 11, "Real.Show.S01E06.mkv")
+    world.sonarr.episodes.append({"id": 20, "seriesId": 5, "seasonNumber": 1, "episodeNumber": 6, "hasFile": True})
+
+    async def look():
+        d.asking = asyncio.Lock()
+        d.state.d["attention"]["11"]["next"] = 0
+        await d.look_for_episodes()
+        await finish(d)
+    asyncio.run(look())
+    assert d.view()["attention"][0]["reason"] == "have" and world.imports == [] and world.tg.downloads == 0
+
+
+def test_dismiss_can_delete_the_download(world):
+    d = world.drop()
+    forward(world, d, 11, "Known Reject 2024.mkv")
+    forward(world, d, 12, "Known Stuck 2024.mkv")
+    folder = world.root / "movies"
+    other = folder / "Known Reject 2024" / "mine.txt"
+    other.write_text("not ours")
+    assert asyncio.run(d.dismiss(11, delete=True)) is True
+    assert other.exists() and not (folder / "Known Reject 2024/Known Reject 2024.mkv").exists()
+    assert asyncio.run(d.dismiss(12)) is False                         # the file stays unless asked
+    assert (folder / "Known Stuck 2024/Known Stuck 2024.mkv").exists() and d.view()["attention"] == []
+
+
+def test_deleting_only_ever_touches_that_file(world, tmp_path):
+    base = tmp_path / "movies"
+    good = base / "A" / "A.mkv"
+    good.parent.mkdir()
+    good.write_bytes(b"12345")
+    assert not storage.delete_video(base, good, 6)                     # another file with the same name
+    outside = tmp_path / "library" / "B.mkv"
+    outside.parent.mkdir()
+    outside.write_bytes(b"12345")
+    (base / "B").symlink_to(outside.parent)
+    (base / "C").mkdir()
+    (base / "C" / "C.mkv").symlink_to(outside)
+    for target in (base / "B" / "B.mkv", base / "C" / "C.mkv", base / "A" / ".." / ".." / "library" / "B.mkv"):
+        assert not storage.delete_video(base, target, 5)
+    assert outside.exists()
+    (base / storage.MARKER).unlink()                                   # the storage isn't really there
+    assert not storage.delete_video(base, good, 5) and good.exists()
+
+
+def test_totals(world):
+    d = world.drop()
+    forward(world, d, 11, "Known 2024.mkv")
+    forward(world, d, 12, "Real.Show.S01E05.mkv")
+    assert world.drop().view()["totals"] == {"radarr": 1, "sonarr": 1, "bytes": 10, "since": None}
+    del d.state.d["totals"]                                            # as 0.10 left it
+    d.state.save()
+    t = world.drop().view()["totals"]
+    assert (t["radarr"], t["sonarr"], t["bytes"]) == (1, 1, 0) and t["since"]
