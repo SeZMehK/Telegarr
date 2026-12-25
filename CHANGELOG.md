@@ -2,6 +2,13 @@
 
 Version format: MAJOR.MINOR.PATCH. Every update gets a new number.
 
+## 0.10.0 — 2026-12-24
+- **Posters in Discord alerts**, when Telegarr knows which title it is
+- **Logs like Radarr's and Sonarr's:** System > Events with levels, and System > Log files to download.
+  They stay after a restart. Choose Info, Debug or Trace under Settings > General
+- Keys, passwords and webhook addresses never end up in a log
+- Signing out moved to Settings > General
+
 ## 0.9.0 — 2026-12-24
 - **Posters** on Activity, History, Needs attention and in the search results. They come from your own
   Radarr and Sonarr, or for new titles from TMDB and TheTVDB. Your browser only asks Telegarr for them

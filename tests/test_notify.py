@@ -2,10 +2,13 @@
 import asyncio
 import json
 import threading
+from email import policy
+from email.parser import BytesParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
-from fakes import forward
+from fakes import forward, real_sleep
+from test_service import put
 from webui import H
 
 from telegarr import notify, web
@@ -24,7 +27,16 @@ def hook(monkeypatch):
             pass
 
         def do_POST(self):
-            Hook.got.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            data, form = self.rfile.read(int(self.headers["Content-Length"])), self.headers["Content-Type"]
+            files = {}
+            if form.startswith("multipart/"):                     # read it with Python's own reader
+                parts = BytesParser(policy=policy.default).parsebytes(b"Content-Type: " + form.encode() + b"\r\n\r\n" + data)
+                for part in parts.iter_parts():
+                    if part.get_filename():
+                        files[part.get_filename()] = part.get_content()
+                    else:
+                        data = part.get_payload(decode=True)
+            Hook.got.append({**json.loads(data), **({"files": files} if files else {})})
             code = Hook.answers.pop(0) if Hook.answers else 204
             self.send_response(code)
             if code == 302:
@@ -35,7 +47,7 @@ def hook(monkeypatch):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     real = notify.post
     Hook.url = f"http://127.0.0.1:{server.server_port}/api/webhook/abc"
-    monkeypatch.setattr(notify, "post", lambda s, url, e, look=None: real(s, Hook.url if url == SECRET else url, e, look))
+    monkeypatch.setattr(notify, "post", lambda s, url, e, look=None, image=None: real(s, Hook.url if url == SECRET else url, e, look, image))
     yield Hook
     server.shutdown()
 
@@ -77,7 +89,7 @@ def run(world, name, triggers):
         "homeassistant": {"on": False, "url": "http://127.0.0.1:1/api/webhook/x", "triggers": triggers}}})
     sent = []
 
-    async def send(service, url, e, look):
+    async def send(service, url, e, look, picture=None):
         sent.append((service, e))
     world.d.notifier.send = send
     forward(world, world.d, 11, name)
@@ -140,3 +152,41 @@ def test_settings(ui, hook):
         r = await c.post("/api/connect/test", json={"service": "discord", "url": "", "link": ""}, headers=H)
         assert r.status == 400 and "doesn't exist" in (await r.json())["error"]
     ui.run(steps)
+
+
+JPEG = b"\xff\xd8\xff" + b"picture\r\n--" * 9
+
+
+def test_discord_gets_the_poster(ui, hook):
+    ui.radarr.posters.update({"1/poster-250.jpg": JPEG, "3/poster-250.jpg": JPEG})
+    both = list(notify.TRIGGERS)
+    ui.d.notifier = Notifier({"connect": {"discord": {"on": True, "url": SECRET, "triggers": both},
+                                          "homeassistant": {"on": True, "url": hook.url, "triggers": both}}})
+
+    async def go():
+        ui.d.wake, ui.d.asking = asyncio.Event(), asyncio.Lock()
+        worker = asyncio.ensure_future(ui.d.worker())
+        await ui.d.catch_up()
+        while ui.d.queued or ui.d.notifier.tasks:
+            await real_sleep(0.01)
+        worker.cancel()
+    put(ui, "Known 2024.mkv", "Has File (2020).mkv", "Nope (2021).mkv")
+    asyncio.run(go())
+    sent = {m["embeds"][0]["title"]: m for m in hook.got if "embeds" in m}
+    for title in ("Imported", "You already have this"):
+        assert sent[title]["embeds"][0]["thumbnail"] == {"url": "attachment://poster.jpeg"}
+        assert sent[title]["files"] == {"poster.jpeg": JPEG}
+    assert "thumbnail" not in sent["Not in your library"]["embeds"][0]             # nobody knows what it is
+    assert len([m for m in hook.got if "event" in m and "files" not in m]) == 3    # Home Assistant: as before
+
+
+def test_an_alert_comes_even_without_its_poster(hook, monkeypatch):
+    real = asyncio.sleep
+    monkeypatch.setattr(notify.asyncio, "sleep", lambda s: real(0))
+    hook.got.clear()
+    hook.answers[:] = [413]
+    asyncio.run(Notifier({}).send("discord", SECRET, event(), None, lambda: JPEG))
+    assert "files" in hook.got[0] and "files" not in hook.got[1] and "thumbnail" not in hook.got[1]["embeds"][0]
+    asyncio.run(Notifier({}).send("discord", SECRET, event(), None, lambda: None))
+    assert "files" not in hook.got[2]
+    hook.got.clear()

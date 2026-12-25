@@ -18,6 +18,7 @@ from .auth import SESSION_DAYS, Sessions, check_password
 from .config import CONFIG, app_list, set_apps, write_private
 from .importing import NotReady, add_title, choices, episodes_after_adding, lookup
 from .matching import parse, pick_episodes, search
+from .logs import LEVELS
 from .posters import Posters, image_type
 from .service import Refused, make_apps
 from .signin import SignIn, SignInError, choose, open_socket, save_channel
@@ -55,7 +56,7 @@ async def guard(request, handler):
     except (Refused, SignInError, Attention) as e:
         response = bad(str(e))
     except (KeyError, TypeError, ValueError) as e:
-        log.info("Bad request to %s: %r", request.path, e)
+        log.warning("Bad request to %s: %r", request.path, e)
         response = bad("That request didn't make sense.")
     except OSError as e:
         response = bad(f"That didn't work: {e}", 502)
@@ -77,11 +78,11 @@ async def body(request):
 
 
 class UI:
-    def __init__(self, drop, cfg, buffer, restart=None, problem=""):
-        self.running, self.cfg, self.buffer = drop, cfg, buffer      # drop is None until Telegram is set up
+    def __init__(self, drop, cfg, logs, restart=None, problem=""):
+        self.running, self.cfg, self.logs = drop, cfg, logs      # drop is None until Telegram is set up
         self.restart, self.problem = restart or asyncio.Event(), problem
         self.signin, self.account = SignIn(cfg), None
-        self.posters = Posters()
+        self.posters = drop.posters if drop else Posters()
         self.sessions = Sessions()
         self.login_lock = asyncio.Lock()   # one password check at a time: they are slow on purpose
 
@@ -115,6 +116,10 @@ class UI:
                 web.get("/api/lookup", self.lookup), web.get("/api/poster", self.poster), web.get("/api/choices", self.choices),
                 web.post("/api/add", self.add), web.post("/api/show", self.show), web.post("/api/watch", self.watch),
                 web.post("/api/pause", self.pause), web.post("/api/top", self.top),
+                web.get("/api/events", self.events), web.post("/api/events/clear", self.clear_events),
+                web.get("/api/logs", self.log_files), web.get("/api/logs/{name}", self.log_file),
+                web.post("/api/logs/delete", self.delete_logs),
+                web.get("/api/general", self.general), web.post("/api/general", self.save_general),
                 web.get("/api/names", self.names), web.post("/api/names/forget", self.forget_name),
                 web.get("/", self.page), web.static("/static", STATIC)]
 
@@ -131,7 +136,7 @@ class UI:
                 return bad("Too many wrong passwords. Wait 15 minutes and try again.", 429)
             if not await asyncio.to_thread(check_password, str(password)[:1000], self.cfg["web_password"]):
                 self.sessions.failed(address)
-                log.info("Web UI: wrong password from %s", address)
+                log.warning("Web UI: wrong password from %s", address)
                 return bad("Wrong password.", 403)
         response = web.json_response({"ok": True})
         response.set_cookie(COOKIE, self.sessions.create(), max_age=SESSION_DAYS * 86400, httponly=True,
@@ -549,7 +554,44 @@ class UI:
                                          f"{min_free / 1024**3:,.0f} GB."})
             else:
                 checks.append({"name": f"{name} folder", "ok": False, "detail": f"{app.local_dir} isn't available"})
-        return web.json_response({"version": __version__, "checks": checks, "log": list(self.buffer.lines)})
+        return web.json_response({"version": __version__, "checks": checks})
+
+    # ---------------- logs
+
+    async def events(self, request):
+        q = request.query
+        found, more = self.logs.page(q.get("level", ""), int(q.get("before", 0)))
+        return web.json_response({"events": found, "more": more})
+
+    async def clear_events(self, request):
+        self.logs.clear()
+        return web.json_response({"ok": True})
+
+    async def log_files(self, request):
+        return web.json_response(self.logs.listing())
+
+    async def log_file(self, request):
+        name = request.match_info["name"]
+        data = await asyncio.to_thread(self.logs.read, name)
+        if data is None:
+            raise web.HTTPNotFound(reason="That log file is gone.")
+        return web.Response(body=data, content_type="text/plain", charset="utf-8",
+                            headers={"Content-Disposition": f'attachment; filename="{name}"'})
+
+    async def delete_logs(self, request):
+        await asyncio.to_thread(self.logs.delete)
+        return web.json_response({"ok": True})
+
+    async def general(self, request):
+        return web.json_response({"log_level": self.logs.level})
+
+    async def save_general(self, request):
+        level = (await body(request))["log_level"]
+        if level not in LEVELS:
+            raise ValueError("log_level")
+        self.store({**self.cfg, "log_level": level})
+        self.logs.set_level()
+        return web.json_response({"ok": True})
 
     async def latest(self, request):
         found, why = await asyncio.to_thread(latest_version)
@@ -578,9 +620,9 @@ def latest_version():
         return None, "Couldn't reach GitHub."
 
 
-def make_app(drop, cfg, buffer, restart=None, problem=""):
+def make_app(drop, cfg, logs, restart=None, problem=""):
     app = web.Application(middlewares=[guard], client_max_size=64 * 1024)
-    app[UI_KEY] = ui = UI(drop, cfg, buffer, restart, problem)
+    app[UI_KEY] = ui = UI(drop, cfg, logs, restart, problem)
     app.add_routes(ui.routes())
     return app
 
@@ -589,19 +631,19 @@ async def private_socket(app):
     try:
         runner = await open_socket(app[UI_KEY].signin)
     except OSError as e:
-        log.info("The private socket for 'telegarr signin' couldn't open: %s", e)
+        log.warning("The private socket for 'telegarr signin' couldn't open: %s", e)
         yield
         return
     yield
     await runner.cleanup()
 
 
-async def start_web(drop, cfg, buffer, restart=None, problem=""):
+async def start_web(drop, cfg, logs, restart=None, problem=""):
     if not cfg.get("web_password"):
-        log.info("Web UI is off. To turn it on, set a password with: telegarr password")
+        log.warning("Web UI is off. To turn it on, set a password with: telegarr password")
         return None
     port = int(cfg.get("web_port", PORT))
-    app = make_app(drop, cfg, buffer, restart, problem)
+    app = make_app(drop, cfg, logs, restart, problem)
     signin = app[UI_KEY].signin
     app.cleanup_ctx.append(private_socket)
     app.on_cleanup.append(lambda _: signin.drop())      # an unfinished sign-in doesn't outlive us
@@ -610,7 +652,7 @@ async def start_web(drop, cfg, buffer, restart=None, problem=""):
     try:
         await web.TCPSite(runner, "0.0.0.0", port).start()
     except OSError as e:
-        log.info("Web UI couldn't start on port %d: %s", port, e)      # downloads still work
+        log.error("Web UI couldn't start on port %d: %s", port, e)      # downloads still work
         await runner.cleanup()
         return None
     log.info("Web UI is on port %d", port)

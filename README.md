@@ -160,6 +160,10 @@ Home Assistant says yes to any webhook ID, so a passed test only counts once you
 | `update --check` | Show the installed and latest version |
 | `update v0.1.0` | Install a specific version, or roll back |
 
+The web UI has the same under **System > Events**, and log files to download under **System > Log files**.
+For more detail, set the log level to Debug under **Settings > General**. Keys, passwords and webhook
+addresses are left out, but file names, folders and local addresses aren't, so look before you share one.
+
 ## Good to know
 
 - **Folders:** give Telegarr its own folders, such as `Telegarr/Movies` and `Telegarr/TV`, not your

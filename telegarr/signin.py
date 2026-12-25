@@ -95,7 +95,7 @@ class SignIn:
         except asyncio.CancelledError:
             raise
         except Exception as e:
-            log.info("Telegram sign-in failed: %s", e)
+            log.warning("Telegram sign-in failed: %s", e)
             self.follower = None
             await self.drop()
             self.error = f"The sign-in didn't work: {e}"
@@ -154,7 +154,7 @@ class SignIn:
                     await client.log_out()
                 await client.disconnect()
             except (OSError, RPCError) as e:
-                log.info("Closing the unfinished sign-in: %s", e)
+                log.warning("Closing the unfinished sign-in: %s", e)
             remove_new()
 
 

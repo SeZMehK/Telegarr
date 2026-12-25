@@ -15,9 +15,11 @@ from . import __version__
 from .arr import KINDS, Arr, Ask, Attention, DownloadFailed
 from .config import INCOMING, MARKER, STATE, app_list, load_config, now_open, write_private
 from .importing import import_video, listed
+from .logs import Logs
 from .matching import (MOVIE, check, describe, guess_title, name_key, norm, parse, pick_episodes, refuse_replacing,
                        show_name, size_text)
 from .names import is_episode, strip_tags, target_name
+from .posters import Posters
 from .notify import Notifier
 from .storage import move_video, storage_ready, tidy
 from .telegram import NotReady, find_channel, make_client
@@ -29,17 +31,6 @@ WATCH_EVERY = 24 * 3600            # seconds between searches for a title that i
 HISTORY = 500                      # how many imports to remember
 
 log = logging.getLogger("telegarr")
-
-
-class LogBuffer(logging.Handler):
-    """The last lines of the log, for the web UI."""
-
-    def __init__(self):
-        super().__init__()
-        self.lines = deque(maxlen=200)
-
-    def emit(self, record):
-        self.lines.append({"at": record.created, "text": record.getMessage()})
 
 
 class Job:
@@ -169,6 +160,7 @@ class Drop:
         self.apps = apps                                      # every Radarr and Sonarr, as a list
         self.min_free = min_free_gb * 1024**3
         self.hours = hours or {}                              # {on, from, to}: when downloads may start
+        self.posters = Posters()
         self.state = State()
         self.checking, self.pending, self.queued, self.wake = [], [], set(), asyncio.Event()
         self.asking = asyncio.Lock()                          # one library check at a time
@@ -185,6 +177,15 @@ class Drop:
             raise Attention("The Radarr or Sonarr it was for is no longer set up.")
         return app
 
+    def picture(self, of, found=None):
+        """The poster for an alert: a function that fetches it later, away from the queue. None = no poster."""
+        app = of and next((a for a in self.apps if a.id == of["app"]), None)
+        if not app:
+            return None
+        if of.get("id"):
+            return lambda: self.posters.get(app, of["id"])
+        return lambda: self.posters.get(app, url=found["poster"])
+
     async def say(self, mid, text):
         """Post or update the one status message for this video."""
         key = str(mid)
@@ -197,7 +198,7 @@ class Drop:
                 self.state.d["status"][key] = sent.id
                 self.state.save()
         except Exception as e:
-            log.info("Couldn't post status: %s", e)
+            log.warning("Couldn't post status: %s", e)
 
     async def enqueue(self, msg):
         if (msg.id <= self.state.d["baseline"] or msg.id in self.state.d["done"]
@@ -238,7 +239,7 @@ class Drop:
                     if len([a for a in self.apps if a.kind == job.kind]) != 1:
                         raise Attention(f"Couldn't check your libraries ({e}). Try again when they're all running.") from e
                     # Only one place it can go, so download now and match it afterwards
-                    log.info("Couldn't check the library for %s, downloading first", job.stem)
+                    log.warning("Couldn't check the library for %s, downloading first", job.stem)
                 job.task = None
                 self.checking.remove(job)
                 self.line_up(job)
@@ -254,10 +255,11 @@ class Drop:
                     match = await asyncio.to_thread(check, list(self.apps), job.stem, job.size, dict(self.state.d["names"]))
                 break
             except (OSError, ValueError) as e:       # includes connection and HTTP errors
-                log.info("Library check failed (%d): %s", attempt, e)
+                log.warning("Library check failed (%d): %s", attempt, e)
                 if attempt == ATTEMPTS:
                     raise
                 await asyncio.sleep(20 * attempt)
+        log.debug("%s is %s in %s (%s)", job.stem, match.label, match.app.name, match.how)
         job.choice = {"app": match.app.id, "ids": match.ids, "label": match.label, "how": match.how}
 
     @asynccontextmanager
@@ -293,14 +295,14 @@ class Drop:
             try:
                 await self.catch_up()
             except Exception as e:
-                log.info("Check for missed messages failed: %s", e)
+                log.warning("Check for missed messages failed: %s", e)
 
     async def wait_for_storage(self, base, job):
         told = False
         while not await asyncio.to_thread(storage_ready, base):
             if not told:
                 job.stage = "waiting"
-                log.info("%s is not available (no %s file), waiting", base, MARKER)
+                log.warning("%s is not available (no %s file), waiting", base, MARKER)
                 await self.say(job.id, f"Waiting for the storage: {job.stem}")
                 told = True
             await asyncio.sleep(60)
@@ -354,7 +356,7 @@ class Drop:
             except Attention:
                 raise
             except Exception as e:
-                log.info("Attempt %d failed for %s: %s", attempt, job.stem, e)
+                log.warning("Attempt %d failed for %s: %s", attempt, job.stem, e)
                 if attempt < ATTEMPTS:
                     await asyncio.sleep(20 * attempt)
         try:
@@ -371,13 +373,13 @@ class Drop:
                     match = await asyncio.to_thread(describe, app, job.choice["ids"])
                     refuse_replacing(match, size_text(job.size))
                 except (OSError, ValueError) as e:
-                    log.info("Couldn't check %s again: %s", app.name, e)
+                    log.warning("Couldn't check %s again: %s", app.name, e)
         else:
             app = next((a for a in self.apps if a.kind == job.kind), None)
             if not app:
                 raise Attention(f"{KINDS[job.kind]} isn't set up.")
         if not await self.place(job, app):
-            log.info("Message was deleted, dropping %s", job.stem)
+            log.warning("Message was deleted, dropping %s", job.stem)
             return
         if not job.choice:
             job.stage = "importing"
@@ -425,7 +427,7 @@ class Drop:
                                                 c.get("replace") is True, c.get("picked") is True)
                 break
             except (OSError, ValueError) as e:       # includes connection and HTTP errors
-                log.info("%s request failed (%d): %s", app.name, attempt, e)
+                log.warning("%s request failed (%d): %s", app.name, attempt, e)
                 if attempt == ATTEMPTS:
                     raise Attention(self.no_answer(app, e)) from e
                 await asyncio.sleep(30 * attempt)
@@ -445,7 +447,8 @@ class Drop:
         self.state.save()
         note = "" if how == "Exact name" else f" ({how[0].lower()}{how[1:]})"
         await self.say(job.id, f"Imported: {label}{note}")
-        self.notifier.event("imported", "Imported", label, how, app.name)
+        self.notifier.event("imported", "Imported", label, how, app.name,
+                            self.picture({"app": app.id, "id": title_of(job.choice["ids"])}))
 
     def downloaded(self, stem, ext, size):
         """Is the video already in one of our folders, from an earlier try?"""
@@ -459,7 +462,7 @@ class Drop:
         return False
 
     async def needs_attention(self, job, why):
-        log.info("Needs attention: %s - %s", job.stem, why)
+        log.log(logging.ERROR if isinstance(why, DownloadFailed) else logging.WARNING, "Needs attention: %s - %s", job.stem, why)
         failed = isinstance(why, DownloadFailed)
         ask = why if isinstance(why, Ask) else None
         data = dict(ask.data) if ask else {}
@@ -482,7 +485,7 @@ class Drop:
         title = "Download failed" if failed else {"have": "You already have this", "missing": "Not in your library",
                                                   "where": "Where should this go?"}.get(ask and ask.reason, "Needs attention")
         self.notifier.event("failed" if failed else "attention", title, job.stem + job.ext, str(why),
-                            app.name if app else KINDS[kind])
+                            app.name if app else KINDS[kind], self.picture(poster_of(entry), entry.get("found")))
 
     async def worker(self):
         while True:
@@ -537,7 +540,7 @@ class Drop:
             await asyncio.to_thread(self.fill_history)
             self.state.save()
         except Exception as e:
-            log.info("Couldn't look up older imports: %s", e)
+            log.warning("Couldn't look up older imports: %s", e)
         while True:
             await asyncio.sleep(600)
             try:
@@ -559,7 +562,7 @@ class Drop:
                 app and app.forget()
                 found = app and await asyncio.to_thread(listed, app, q, year)
             except (OSError, ValueError) as e:
-                log.info("Couldn't search %s for %s: %s", app.name, q, e)
+                log.warning("Couldn't search %s for %s: %s", app.name, q, e)
                 wait = 3600
             waiting = [a for a in (self.state.d["attention"].get(k) for k in keys) if a and a.get("watch")]
             for a in waiting:
@@ -573,7 +576,8 @@ class Drop:
                 title = found["title"] + (f" ({found['year']})" if found["year"] else "")
                 log.info("%s can be found now", title)
                 where = f"is in {app.name} now. Press Try again." if found["in_library"] else f"can be added to {app.name} now."
-                self.notifier.event("attention", "Found it", title, f"{title} {where}", app.name)
+                self.notifier.event("attention", "Found it", title, f"{title} {where}", app.name,
+                                    self.picture(poster_of({"found": {**found, "app": app_id}}), found))
 
     async def watch(self, mids, app_id, q):
         """Search once now, then once a day. Returns the title if it is there already."""
@@ -816,15 +820,15 @@ async def connect(cfg):
     log.info('Telegarr %s watching "%s"', __version__, cfg["channel"])
     for app in drop.apps:
         if not storage_ready(app.local_dir):
-            log.info("Warning: %s is not available right now", app.local_dir)
+            log.warning("%s is not available right now", app.local_dir)
     return drop
 
 
 async def run():
     """Returns True when Telegarr should start again, with a new sign-in or channel."""
-    buffer = LogBuffer()
-    log.addHandler(buffer)
     cfg = load_config()
+    logs = Logs(cfg)
+    logs.start()
     drop, problem = None, ""
     try:
         drop = await connect(cfg)
@@ -832,12 +836,12 @@ async def run():
         if not cfg.get("web_password"):
             raise SystemExit(f"{e} Run: telegarr setup") from None
         problem = str(e)
-        log.info("%s Open the web UI, or run: telegarr setup", problem)
+        log.warning("%s Open the web UI, or run: telegarr setup", problem)
 
     from .signin import install_new
     from .web import start_web
     restart = asyncio.Event()
-    web = await start_web(drop, cfg, buffer, restart, problem)
+    web = await start_web(drop, cfg, logs, restart, problem)
     if not drop and not web:
         raise SystemExit("Telegram isn't ready and the web UI couldn't start.")
     tasks = [asyncio.ensure_future(restart.wait())]
