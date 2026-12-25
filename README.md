@@ -16,7 +16,39 @@ Telegram, index channels, or read your other chats. Use it for videos you have t
 > **Early version.** It works through your own Telegram account, so read [SECURITY.md](SECURITY.md)
 > before you install it.
 
-![The activity page of the Telegarr web UI](docs/activity.png)
+![The Activity page: one movie downloading, three videos waiting](docs/activity.png)
+
+## What it does
+
+**Sorting and importing**
+
+- Checks your library before downloading, so you never fetch a video twice by accident
+- Matches names that are spelled a little differently, and anime names without a season
+- Works with several Radarrs and Sonarrs, and finds the one that has the title
+- Never replaces a file by itself. You can, after seeing both copies side by side
+
+**Titles you don't have yet**
+
+- Add them to Radarr or Sonarr from your phone, with folder, quality profile and tags, or with one tap
+  through a preset
+- Handles a whole season with one answer, and remembers the names you sorted out
+- Keeps looking for shows and episodes that are too new to be listed
+
+**Downloads**
+
+- Go on where they stopped after a lost connection or a restart
+- Pause, resume, move to the top, or only start at certain hours
+
+**Everything else**
+
+- A web UI made for phones too, with posters, history, events and log files
+- Alerts in Discord or Home Assistant
+- Backup and restore, and an `update` command
+
+<p>
+<img src="docs/attention.png" width="300" alt="Needs attention on a phone: a movie that isn't in Radarr yet, and one that is there already, with both copies compared">
+<img src="docs/add.png" width="300" alt="Adding a movie on a phone, with a preset or by choosing a folder">
+</p>
 
 ## What you see in the channel
 
@@ -26,6 +58,7 @@ Each video gets one reply that updates as it goes:
 |---|---|
 | `Queued` | Telegarr has it. Videos download one at a time. |
 | `Downloading 40% of 2.10 GB` | Updated about once a minute. |
+| `Paused at 40%` | You paused downloads in the web UI. |
 | `Waiting for the storage` | Your share isn't mounted. It continues when the share is back. |
 | `Imported: Title (2024)` | Radarr or Sonarr moved it into your library. |
 | `Needs attention` | It needs a decision from you, and says why. |
@@ -44,9 +77,9 @@ Telegarr checks your libraries **before** it downloads anything:
 Then it downloads and imports. These wait under **Needs attention** in the web UI instead:
 
 - **You already have it.** You see both copies side by side, and can replace yours or keep it.
-- **It isn't in your library.** Add it right there: pick the title, folder, quality profile and tags, or use a
-  preset you saved. Telegarr
-  never makes Radarr or Sonarr search for it.
+- **It isn't in your library.** Add it right there: pick the title, folder, quality profile and tags. Keep
+  those choices as a preset, and the next one takes one tap. Telegarr never makes Radarr or Sonarr
+  search for it.
 - **Two of your apps have it.** Choose where it goes.
 - **It isn't clear what it is.** Pick the right title yourself.
 
@@ -57,8 +90,14 @@ under **Settings > Apps**.
 If a title is too new to be listed anywhere, press **Keep checking**. Telegarr searches for it once a day
 and alerts you when you can add it. It never adds anything by itself.
 
+If the show is in Sonarr but the episode isn't listed yet, Telegarr looks again every 6 hours, and
+downloads and imports it once it's there.
+
 **Automatic imports never replace a file you already have**, not even with a better one. Only you can
-do that, in the web UI, after a warning.
+do that, in the web UI, after a warning that also says whether you can get the old file back.
+
+**Dismiss** takes a video off the list. If it was already downloaded, Telegarr asks whether to delete the
+file too.
 
 If your only Radarr or Sonarr doesn't answer, the video is downloaded first and matched afterwards.
 
@@ -104,8 +143,7 @@ bash /opt/telegarr/src/install.sh
 telegarr password        # or: telegarr setup
 ```
 
-Videos already in the channel before
-the first start are ignored.
+Videos already in the channel before the first start are ignored.
 
 ## Web UI
 
@@ -119,13 +157,22 @@ Then open `http://<address>:8990`. On a phone, use **Add to Home screen**. Keep 
 see [SECURITY.md](SECURITY.md). To use another port, set `web_port` in `/var/lib/telegarr/config.json`,
 then run `systemctl restart telegarr`.
 
+| Page | What's there |
+|---|---|
+| **Activity** | What's downloading, and the queue. Pause, cancel, or move a video to the top |
+| **Attention** | Videos that need a decision from you |
+| **History** | What was imported, with a search box and totals |
+| **Settings** | Apps, download hours, presets, remembered names, Telegram, alerts, log level and backup |
+| **System** | Whether everything is connected, events, and log files to download |
+
 ## Alerts
 
 Telegarr posts as you, so Telegram doesn't alert you to its messages. Under **Settings > Connect** it can
 send alerts to:
 
 - **Discord:** paste a webhook address from **Server Settings > Integrations > Webhooks**.
-  You can set the name and avatar here, or leave them empty to use the webhook's own.
+  You can set the name and avatar here, or leave them empty to use the webhook's own. **Use the Telegarr
+  logo** makes the logo the webhook's picture, so give Telegarr its own webhook if other apps post too.
 - **Home Assistant:** paste `http://<home assistant>:8123/api/webhook/<your-id>`, and add an automation
   that uses the same ID. Change the notify action to your phone's:
 
@@ -178,8 +225,9 @@ addresses are left out, but file names, folders and local addresses aren't, so l
   so keep it private. Your Telegram sign-in and password aren't in it.
 - **Recycling Bin:** set one in Radarr and Sonarr (**Settings > Media Management**, with Show Advanced on).
   Otherwise a file you replace is gone for good.
-- **Queue:** on the Activity page you can pause downloads or move a video to the top. Under
-  **Settings > Apps** you can limit downloads to certain hours.
+- **Unfinished downloads:** Telegarr keeps what it has and goes on from there, also after **Try again**.
+  Cancel or dismiss a video to delete its unfinished part.
+- **Download hours:** set them under **Settings > Apps**. **Now** on the Activity page makes an exception.
 - **Free space:** downloads stop when less than 20 GB would be left. You can change that under
   Settings in the web UI.
 
