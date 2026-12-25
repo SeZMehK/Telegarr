@@ -1,11 +1,15 @@
 """Talking to Radarr and Sonarr through their v3 API."""
 import json
+import logging
 import os
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
+from .logs import TRACE
+
+log = logging.getLogger("telegarr")
 KINDS = {"radarr": "Radarr", "sonarr": "Sonarr"}
 
 
@@ -50,8 +54,18 @@ class Arr:
             f"{self.url}/api/v3/{path}", method=method,
             data=None if body is None else json.dumps(body).encode(),
             headers={"X-Api-Key": self.key, "Content-Type": "application/json"})
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.loads(r.read() or b"null")
+        log.log(TRACE, "%s: [%s] /api/v3/%s %s", self.name, method, path, json.dumps(body) if body is not None else "")
+        start = time.monotonic()
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                data, answer = r.read(), f"{r.status}.{r.reason}"
+        except OSError as e:
+            log.debug("%s: [%s] /api/v3/%s: %s", self.name, method, path, e)
+            raise
+        log.debug("%s: [%s] /api/v3/%s: %s (%d ms)", self.name, method, path, answer, (time.monotonic() - start) * 1000)
+        if log.isEnabledFor(TRACE):
+            log.log(TRACE, "%s: %s", self.name, data[:3000].decode("utf-8", "replace"))
+        return json.loads(data or b"null")
 
     def picture(self, path, most):
         req = urllib.request.Request(f"{self.url}/api/v3/{path}", headers={"X-Api-Key": self.key})

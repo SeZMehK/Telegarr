@@ -90,7 +90,7 @@ function open(id) {
   page = id; note = null; picker = null; shown = "";
   if (location.hash.slice(1) !== id) location.hash = id;
   drawNote(); draw(); window.scrollTo(0, 0);
-  if (id === "settings") ({apps: settings, telegram, connect})[tab]();
+  if (id === "settings") ({apps: settings, telegram, connect, general})[tab]();
   if (id === "system") system();
 }
 
@@ -514,7 +514,7 @@ function follows(box, ...parts) {
   box.addEventListener("change", set); set();
 }
 
-const tabs = () => h("div", {class: "tabs", role: "group", "aria-label": "Settings"}, [["apps", "Apps"], ["telegram", "Telegram"], ["connect", "Connect"]].map(([id, label]) =>
+const tabs = () => h("div", {class: "tabs", role: "group", "aria-label": "Settings"}, [["apps", "Apps"], ["telegram", "Telegram"], ["connect", "Connect"], ["general", "General"]].map(([id, label]) =>
   h("button", {type: "button", "aria-pressed": String(tab === id), onclick: () => { tab = id; open("settings"); }}, label)));
 
 // ---------------- Telegram
@@ -694,7 +694,22 @@ async function settings() {
         h("button", {type: "button", "aria-label": "Forget " + n.name, onclick: async (e) => {
           const line = e.currentTarget.closest(".known");
           if (await post(() => api("names/forget", {key: n.key}))) line.remove();
-        }}, "Forget"))))),
+        }}, "Forget"))))));
+}
+
+async function general() {
+  body(tabs(), h("p", {class: "soft"}, "Loading…"));
+  let s;
+  try { s = await api("general"); } catch (e) { return tell(e.message, true); }
+  if (page !== "settings" || tab !== "general") return;
+  const [level, levelL] = select("Log level", [["info", "Info"], ["debug", "Debug"], ["trace", "Trace"]], s.log_level);
+  body(tabs(), h("section", {class: "panel"}, h("h2", {}, "Logging"), h("div", {class: "grid"}, levelL),
+    h("p", {class: "soft"}, "Debug adds every request to Radarr and Sonarr. Trace adds what they answer, and fills up quickly: only turn it on while you look for a problem. You find the files under System > Log files."),
+    h("div", {class: "acts"}, h("button", {class: "main", type: "button", onclick: async (e) => {
+      const b = e.currentTarget; b.disabled = true;
+      if (await post(() => api("general", {log_level: level.value}))) tell("Saved.");
+      b.disabled = false;
+    }}, "Save"))),
     h("p", {class: "soft"}, "To change the password for these pages, run ", h("code", {}, "telegarr password"), " in the terminal."),
     h("div", {class: "acts"}, h("button", {type: "button", onclick: async () => { try { await api("logout", {}); } catch {} login(); }}, "Sign out")));
 }
@@ -734,13 +749,23 @@ function appCard(a) {
 
 // ---------------------------------------------------------------- system
 
+let part = "status", level = "";      // the part of System that is open, and the lowest level to show there
+
+const parts = () => h("div", {class: "tabs", role: "group", "aria-label": "System"}, [["status", "Status"], ["events", "Events"], ["files", "Log files"]].map(([id, label]) =>
+  h("button", {type: "button", "aria-pressed": String(part === id), onclick: () => { part = id; system(); }}, label)));
+
 async function system() {
-  body(h("p", {class: "soft"}, "Checking…"));
+  const mine = part, here = () => page === "system" && part === mine;
+  body(parts(), h("p", {class: "soft"}, mine === "status" ? "Checking…" : "Loading…"));
   let s;
-  try { s = await api("system"); } catch (e) { return tell(e.message, true); }
-  if (page !== "system") return;
+  try { s = await api({status: "system", events: "events?level=" + level, files: "logs"}[mine]); }
+  catch (e) { return here() && tell(e.message, true); }
+  if (here()) ({status, events, files})[mine](s);
+}
+
+function status(s) {
   const update = h("div", {class: "soft"}, "Not checked yet");
-  body(h("div", {class: "box"}, h("table", {class: "checks"},
+  body(parts(), h("div", {class: "box"}, h("table", {class: "checks"},
       h("thead", {}, h("tr", {}, ["Check", "State", "Detail"].map((t) => h("th", {scope: "col"}, t)))),
       h("tbody", {}, s.checks.map((c) => h("tr", {}, h("th", {scope: "row"}, c.name),
         h("td", {class: c.ok === null ? "soft" : c.ok ? "good" : "bad"}, c.ok === null ? "Off" : c.ok ? "OK" : "Problem"), h("td", {}, c.detail)))))),
@@ -754,10 +779,49 @@ async function system() {
             : [why || "Couldn't read the latest version.", " Run ", h("code", {}, "update --check"), " in the terminal instead."]));
         } catch (err) { update.textContent = err.message; }
         b.disabled = false;
-      }}, "Check for updates"))),
-    h("div", {class: "row"}, h("h2", {}, "Log"), h("button", {class: "plain", type: "button", onclick: system}, "Refresh")),
-    h("div", {class: "log", tabindex: "0"}, s.log.length ? s.log.map((l) => h("div", {class: /Needs attention|failed|error|wrong password/i.test(l.text) && "warn"},
-      new Date(l.at * 1000).toLocaleTimeString([], {hour12: false}) + "  " + l.text)) : "Nothing yet."));
+      }}, "Check for updates"))));
+}
+
+function events(first) {
+  const rows = h("tbody"), box = h("div", {class: "box"}, h("table", {class: "events"},
+    h("thead", {}, h("tr", {}, ["Level", "Time", "Component", "Message"].map((t) => h("th", {scope: "col"}, t)))), rows));
+  const older = h("button", {type: "button"}, "Show older");
+  const add = ({events, more}) => {
+    rows.append(...events.map((e) => h("tr", {}, h("td", {class: {Warn: "warn", Error: "bad", Fatal: "bad"}[e.level] || "soft"}, e.level),
+      h("td", {class: "soft"}, e.at.slice(0, 19)), h("td", {class: "soft"}, e.where),
+      h("td", {class: "message"}, e.text, e.more && h("details", {}, h("summary", {}, "Details"), h("pre", {}, e.more))))));
+    older.hidden = !more; older.dataset.before = events.length ? events.at(-1).id : 0;
+  };
+  older.addEventListener("click", async () => {
+    older.disabled = true;
+    try { add(await api(`events?level=${level}&before=${older.dataset.before}`)); } catch (e) { tell(e.message, true); }
+    older.disabled = false;
+  });
+  add(first);
+  body(parts(),
+    h("div", {class: "row"}, h("div", {class: "tabs", role: "group", "aria-label": "Level"}, [["", "All"], ["Warn", "Warnings"], ["Error", "Errors"]].map(([id, label]) =>
+      h("button", {type: "button", "aria-pressed": String(level === id), onclick: () => { level = id; system(); }}, label))),
+      h("div", {class: "acts"}, h("button", {type: "button", onclick: system}, "Refresh"),
+        h("button", {class: "plain", type: "button", onclick: () => act(async () => { await api("events/clear", {}); await system(); }, "Events cleared. The log files are still there.")}, "Clear"))),
+    first.events.length ? box : h("p", {class: "empty"}, level ? "Nothing at this level. That's good." : "Nothing yet."), older);
+}
+
+function files(list) {
+  const wipe = h("button", {class: "plain", type: "button"}, "Delete all");
+  wipe.addEventListener("click", () => {
+    if (wipe.dataset.sure !== "1") { wipe.dataset.sure = "1"; wipe.textContent = "Delete every log file?"; wipe.className = "amber"; return; }
+    act(async () => { await api("logs/delete", {}); await system(); }, "Log files deleted.");
+  });
+  body(parts(),
+    h("div", {class: "row"}, h("p", {class: "soft"}, "For more detail, set the log level to Debug or Trace under Settings > General."),
+      h("div", {class: "acts"}, h("button", {type: "button", onclick: system}, "Refresh"), list.length > 0 && wipe)),
+    list.length ? h("div", {class: "box"}, h("table", {},
+      h("thead", {}, h("tr", {}, ["File", "Last written", "Size", ""].map((t) => h("th", {scope: "col"}, t)))),
+      h("tbody", {}, list.map((f) => h("tr", {}, h("th", {scope: "row"}, f.name), h("td", {class: "soft"}, when(f.at)),
+        h("td", {}, f.size < 2 ** 20 ? `${Math.ceil(f.size / 1024)} KB` : (f.size / 2 ** 20).toFixed(1) + " MB"),
+        h("td", {class: "end"}, h("a", {class: "button", href: "/api/logs/" + f.name, download: f.name, "aria-label": "Download " + f.name}, "Download")))))))
+      : h("p", {class: "empty"}, "No log files yet."),
+    h("p", {class: "soft"}, "Keys, passwords and webhook addresses are left out. File names, folders and addresses on your network are in there, so look before you share one."));
 }
 
 // ---------------------------------------------------------------- start

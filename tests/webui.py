@@ -1,12 +1,13 @@
 """A running web UI for the tests."""
 import asyncio
-import logging
+from pathlib import Path
 
 import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
 from telegarr import auth, web
 from telegarr.auth import hash_password
+from telegarr.logs import Logs
 
 PASSWORD = "correct horse"
 H = {"X-Telegarr": "1"}
@@ -25,8 +26,8 @@ def ui(world, monkeypatch, tmp_path):
 
     def run(steps, sign_in=True):
         async def go():
-            buffer = NSLog()
-            async with TestClient(TestServer(web.make_app(d, world.cfg, buffer))) as c:
+            world.logs = Logs(world.cfg, tmp_path / "logs")
+            async with TestClient(TestServer(web.make_app(d, world.cfg, world.logs))) as c:
                 if sign_in:
                     assert (await c.post("/api/login", json={"password": PASSWORD}, headers=H)).status == 200
                 await steps(c)
@@ -35,5 +36,5 @@ def ui(world, monkeypatch, tmp_path):
     return world
 
 
-class NSLog(logging.Handler):
-    lines = ()
+def NSLog():
+    return Logs({}, Path("/nonexistent"))

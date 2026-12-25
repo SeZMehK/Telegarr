@@ -49,7 +49,7 @@ input[type=checkbox]{width:20px;height:20px;accent-color:var(--mako)}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:14px}
 .note{padding:11px 16px;border-radius:6px;background:#123a2e;color:#b9fbe2;display:flex;align-items:center;justify-content:space-between;gap:12px}
 .note.error{background:#3a1c16;color:#ffd5ca}.alert{background:#2a2110}
-.log{padding:16px;border-radius:10px;background:var(--side);font:13px/1.8 ui-monospace,Consolas,Menlo,monospace;color:#b8d0c8;overflow-wrap:anywhere;max-height:460px;overflow:auto}
+
 code{font-family:ui-monospace,Consolas,Menlo,monospace;color:var(--text)}
 .login{min-height:100vh;display:grid;place-items:center;padding:20px}
 .login form{width:min(100%,360px)}.login .brand{padding:0;font-size:28px}
@@ -93,3 +93,6 @@ summary{cursor:pointer;min-height:32px;color:var(--soft)}details ul{margin:6px 0
 .pictured{display:flex;align-items:center;gap:14px}.pictured>div{flex:1;min-width:0}
 .choice.pic{flex-wrap:nowrap;justify-content:flex-start}.words{flex:1;display:flex;flex-direction:column;gap:2px}
 .words .about{flex:none}
+.events td{vertical-align:top}.events .message{width:100%}.events td:not(.message){white-space:nowrap}
+pre{margin:6px 0 0;max-height:300px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.6 ui-monospace,Consolas,Menlo,monospace;color:var(--soft)}
+a.button{display:inline-flex;align-items:center;min-height:44px;padding:0 12px;color:var(--mako-text);text-decoration:none}a.button:hover{text-decoration:underline}
