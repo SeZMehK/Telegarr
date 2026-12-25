@@ -44,7 +44,7 @@ Telegarr checks your libraries **before** it downloads anything:
 Then it downloads and imports. These wait under **Needs attention** in the web UI instead:
 
 - **You already have it.** You see both copies side by side, and can replace yours or keep it.
-- **It isn't in your library.** Add it right there: pick the title, folder and quality profile. Telegarr
+- **It isn't in your library.** Add it right there: pick the title, folder, quality profile and tags. Telegarr
   never makes Radarr or Sonarr search for it.
 - **Two of your apps have it.** Choose where it goes.
 - **It isn't clear what it is.** Pick the right title yourself.

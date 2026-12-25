@@ -84,6 +84,8 @@ class FakeArr(BaseHTTPRequestHandler):
             return self.reply([{"path": "/media/One", "freeSpace": 5 * 2**40}, {"path": "/media/Two", "freeSpace": 2**40}])
         if what == "qualityprofile":
             return self.reply([{"id": 4, "name": "HD"}, {"id": 6, "name": "Any"}])
+        if what == "tag":
+            return self.reply(me.tags)
         if what == "movie":
             return self.reply(me.movies)
         if what == "series":
@@ -125,6 +127,10 @@ class FakeArr(BaseHTTPRequestHandler):
         w, me = self.server.world, self.server.me
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         what = self.path.split("/api/v3/")[1]
+        if what == "tag":
+            assert re.fullmatch("[a-z0-9-]+", body["label"])
+            me.tags.append({"id": 1 + len(me.tags), "label": body["label"]})
+            return self.reply(me.tags[-1], 201)
         if what in ("movie", "series"):
             me.added.append(body)
             assert body["rootFolderPath"] and body["qualityProfileId"] and "path" not in body
@@ -185,7 +191,8 @@ def world(tmp_path, monkeypatch):
         """One more Radarr or Sonarr. Returns (what it holds, the Arr for it)."""
         server = ThreadingHTTPServer(("127.0.0.1", 0), FakeArr)
         server.world = w
-        server.me = me = NS(kind=kind, app_dir=f"/app/{folder}", movies=[], series=[], episodes=[], web=[], added=[], drafts=[])
+        server.me = me = NS(kind=kind, app_dir=f"/app/{folder}", movies=[], series=[], episodes=[], web=[], added=[], drafts=[],
+                         tags=[{"id": 1, "label": "kids"}, {"id": 2, "label": "4k_hdr"}])
         me.__dict__.update(data)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         w.servers.append(server)

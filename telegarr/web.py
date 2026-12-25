@@ -249,11 +249,13 @@ class UI:
     async def add(self, request):
         """Add a missing title, then take the waiting video as that title."""
         b = await body(request)
-        mids, app = self.mids(b), self.app(b["app"])
+        mids, app, tags = self.mids(b), self.app(b["app"]), b.get("tags") or []
+        if not isinstance(tags, list) or not all(isinstance(t, str) for t in tags):
+            raise ValueError("tags")
         mid, stem = mids[0], [self.drop.entry(m)["stem"] for m in mids][0]
         try:
             new = await asyncio.to_thread(add_title, app, int(b["key"]), str(b["folder"]), int(b["profile"]),
-                                          str(b.get("monitor") or "none"), str(b.get("series_type") or "standard"))
+                                          str(b.get("monitor") or "none"), str(b.get("series_type") or "standard"), tags)
         except NotReady:
             self.drop.not_found(mids)
             raise

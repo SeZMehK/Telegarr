@@ -305,3 +305,20 @@ def test_a_show_that_waits_for_approval(ui):
         assert ui.d.view()["attention"][0]["found"]["title"] == "Other Thing"
         assert (await post(c, "add", **add))[0] == 200
     ui.run(steps)
+
+
+def test_tags_when_adding(ui):
+    forward(ui, ui.d, 11, "Nope (2021).mkv")
+    forward(ui, ui.d, 12, "Other Thing S01E01.mkv")
+
+    async def steps(c):
+        assert (await (await c.get("/api/choices?app=radarr")).json())["tags"] == ["4k_hdr", "kids"]
+        add = {"id": 11, "app": "radarr", "key": 77, "folder": "/media/Two", "profile": 4}
+        for wrong in (["fine", "not ok"], ["\u0d2e"], [""], "kids", [1]):
+            assert (await post(c, "add", **add, tags=wrong))[0] == 400
+        assert len(ui.radarr.tags) == 2 and ui.radarr.added == []        # nothing half done
+        assert (await post(c, "add", **add, tags=["Kids", "4k_hdr", "malayalam", "malayalam"]))[0] == 200
+        assert (await post(c, "add", **{**add, "id": 12, "app": "sonarr", "key": 88}))[0] == 200
+    ui.run(steps)
+    assert ui.radarr.added[0]["tags"] == [1, 2, 3] and ui.radarr.tags[2]["label"] == "malayalam"
+    assert ui.sonarr.added[0]["tags"] == [] and len(ui.sonarr.tags) == 2
