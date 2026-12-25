@@ -25,5 +25,6 @@ body:
   - type: textarea
     id: log
     attributes:
-      label: Output of `telegarr status`
+      label: Log
+      description: The lines around the problem, from **System > Log files** or `telegarr status`. Keys are left out, but check for file names and addresses you'd rather not share.
       render: text

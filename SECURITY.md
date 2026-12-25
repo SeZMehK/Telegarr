@@ -18,6 +18,9 @@ The web UI is off until you set a password with `telegarr password`. Then it lis
   put it behind a reverse proxy with HTTPS if others share your network.
 - Only a salted hash of the password is stored. After 10 wrong tries, an address has to wait 15 minutes.
 - API keys and webhook addresses are never sent to the browser, and a saved key is never sent to a new address.
+  The one exception is a settings backup: it holds all of them, so it asks for the password again. Keep that
+  file private.
+- They are also left out of the log files. File names, folders and local addresses aren't.
 - Changing the password signs out every browser.
 - Signing in to Telegram in the web UI uses a QR code, so no login code is typed into it. A Two-Step
   Verification password is only asked for in the terminal, by `telegarr signin`.
@@ -25,7 +28,8 @@ The web UI is off until you set a password with `telegarr password`. Then it lis
 ## Network
 
 Telegarr opens no other ports. It talks only to Telegram, and to the Radarr, Sonarr and alert addresses you
-enter. It contacts GitHub when you press **Check for updates** or run `update`, which also gets Python
+enter. For titles that aren't in your library yet, it fetches posters from TMDB and TheTVDB. Your browser
+only talks to Telegarr. It contacts GitHub when you press **Check for updates** or run `update`, which also gets Python
 packages from PyPI.
 
 ## Reporting a problem
