@@ -390,6 +390,16 @@ function select(label, options, value) {
   return [s, h("label", {}, label, s)];
 }
 
+// The end of a path is what tells folders apart: "Movies", or "Kids/Movies" when there are two of those
+function folderName(path, folders) {
+  const parts = (x) => x.split(/[\\/]/).filter(Boolean), mine = parts(path);
+  for (let n = 1; n < mine.length; n++) {
+    const end = mine.slice(-n).join("/");
+    if (folders.filter((f) => parts(f.path).slice(-n).join("/") === end).length === 1) return end;
+  }
+  return path;
+}
+
 function addForm(p, app, label) {
   if (!p.setup) return h("p", {class: "soft"}, "Looking up your folders…");
   const {folders, profiles} = p.setup, show = app.kind === "sonarr";
@@ -419,7 +429,7 @@ function addForm(p, app, label) {
   }}, p.folder ? "Add " + label : "Choose a folder first");
   return h("div", {class: "panel"},
     folders.length > 1 && h("div", {class: "stackish"}, h("strong", {}, "Folder"), h("div", {class: "list"}, folders.map((x) =>
-      choice(x.path, x.free ? `${Math.round(x.free / 2 ** 30).toLocaleString()} GB free` : "", p.folder === x.path, () => { keep(); p.folder = x.path; drawChoices(); })))),
+      choice(folderName(x.path, folders), [x.path, x.free && `${Math.round(x.free / 2 ** 30).toLocaleString()} GB free`].filter(Boolean).join("  ·  "), p.folder === x.path, () => { keep(); p.folder = x.path; drawChoices(); })))),
     h("div", {class: "grid"}, profileL, monitorL, show && typeL),
     h("p", {class: "soft"}, `Telegarr only adds it. It never asks ${app.name} to search.`),
     h("div", {class: "acts"}, go));
