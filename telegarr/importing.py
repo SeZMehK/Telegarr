@@ -1,5 +1,6 @@
 """Importing a downloaded video, and adding a missing title to Radarr or Sonarr."""
 import json
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -66,10 +67,21 @@ def listed(app, text, year=None):
 def choices(app):
     return {"folders": [{"path": f["path"], "free": f.get("freeSpace")} for f in app.call("GET", "rootfolder")
                         if f.get("accessible", True)],
-            "profiles": [{"id": p["id"], "name": p["name"]} for p in app.call("GET", "qualityprofile")]}
+            "profiles": [{"id": p["id"], "name": p["name"]} for p in app.call("GET", "qualityprofile")],
+            "tags": sorted(t["label"] for t in app.call("GET", "tag"))}
 
 
-def add_title(app, key, folder, profile, monitor="none", series_type="standard"):
+def tag_ids(app, labels):
+    """The app's own numbers for these tags. Tags it doesn't have yet are made."""
+    known = {t["label"].lower(): t["id"] for t in app.call("GET", "tag")} if labels else {}
+    wanted = list(dict.fromkeys(x.strip().lower() for x in labels))
+    for label in wanted:                             # check them all before making any
+        if label not in known and not re.fullmatch(r"[a-z0-9-]{1,50}", label):
+            raise Attention("A new tag can only have the letters a to z, numbers and dashes.")
+    return [known[x] if x in known else app.call("POST", "tag", {"label": x})["id"] for x in wanted]
+
+
+def add_title(app, key, folder, profile, monitor="none", series_type="standard", tags=()):
     """Add a movie or show without starting a search for it. Returns its id."""
     have = choices(app)
     if folder not in [f["path"] for f in have["folders"]] or profile not in [p["id"] for p in have["profiles"]]:
@@ -92,7 +104,7 @@ def add_title(app, key, folder, profile, monitor="none", series_type="standard")
         body = {**x, "monitored": monitor != "none", "seasonFolder": True, "seriesType": series_type,
                 "monitorNewItems": "none" if monitor == "none" else "all",
                 "addOptions": {"monitor": monitor, "searchForMissingEpisodes": False, "searchForCutoffUnmetEpisodes": False}}
-    body.update(qualityProfileId=profile, rootFolderPath=folder)
+    body.update(qualityProfileId=profile, rootFolderPath=folder, tags=tag_ids(app, tags))
     body.pop("path", None)
     try:
         app.forget()

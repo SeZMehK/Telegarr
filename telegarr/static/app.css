@@ -83,3 +83,7 @@ summary{cursor:pointer;min-height:32px;color:var(--soft)}details ul{margin:6px 0
 .known{flex:none;padding:8px 14px;border-radius:6px;background:var(--ground);overflow-wrap:anywhere}.known>div{flex:1 1 180px;min-width:0}
 .acts button{padding-block:6px;overflow-wrap:anywhere}
 .choice span{min-width:0;max-width:100%;overflow-wrap:anywhere}
+.tagged{display:flex;flex-wrap:wrap;gap:8px;max-height:220px;overflow:auto;padding:3px}.tagged:empty{display:none}
+.tag{flex:none;max-width:100%;overflow-wrap:anywhere;border-radius:22px;padding-block:6px}
+.tag[aria-pressed=true]{background:var(--on);color:var(--mako-text);border-color:var(--mako)}
+.newtag{display:flex;gap:8px;align-items:flex-end}.newtag label{flex:1;min-width:0}

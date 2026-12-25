@@ -2,6 +2,9 @@
 
 Version format: MAJOR.MINOR.PATCH. Every update gets a new number.
 
+## 0.8.0 — 2026-12-24
+- **Tags** when you add a movie or show: tap the ones Radarr or Sonarr already has, or type a new one
+
 ## 0.7.2 — 2026-12-24
 - When you add a title, each folder shows its own name first, with the full path below it. Long paths ran
   off the side on phones

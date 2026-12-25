@@ -313,7 +313,7 @@ function drawPicker() {
   el.replaceChildren(
     homes.length > 1 ? h("div", {class: "tabs", role: "group", "aria-label": "Where"}, homes.map((x) =>
       h("button", {type: "button", "aria-pressed": String(x.id === p.app), onclick: () => {
-        Object.assign(p, clear, {app: x.id, setup: null, results: null}); drawPicker(); }}, x.name))) : "",
+        Object.assign(p, clear, {app: x.id, setup: null, form: null, results: null}); drawPicker(); }}, x.name))) : "",
     h("label", {}, p.mode === "add" ? `Find a new ${app.kind === "sonarr" ? "show" : "movie"} for ${app.name}` : `Search what's in ${app.name}`,
       h("input", {type: "search", value: p.q, oninput: (e) => {
         Object.assign(p, clear, {q: e.target.value});
@@ -405,7 +405,7 @@ function addForm(p, app, label) {
   const {folders, profiles} = p.setup, show = app.kind === "sonarr";
   if (!folders.length) return h("p", {class: "bad"}, `${app.name} has no root folder yet. Add one there first.`);
   if (folders.length === 1) p.folder = folders[0].path;
-  const f = p.form ||= {profile: remembered("profile-" + app.id), monitor: "none", type: "standard"};
+  const f = p.form ||= {profile: remembered("profile-" + app.id), monitor: "none", type: "standard", tags: [], made: [], typed: ""};
   const [profile, profileL] = select("Quality profile", profiles.map((x) => [x.id, x.name]), f.profile);
   const [monitor, monitorL] = select("Afterwards", show
     ? [["none", "Don't look for more episodes"], ["future", "Get new episodes"], ["all", "Get every episode"]]
@@ -413,11 +413,31 @@ function addForm(p, app, label) {
   const [type, typeL] = select("Kind of show", [["standard", "Standard"], ["daily", "Daily, named by date"], ["anime", "Anime"]], f.type);
   const keep = () => Object.assign(f, {profile: profile.value, monitor: monitor.value, type: type.value});
   for (const x of [profile, monitor, type]) x.addEventListener("change", keep);
+  // Tags: the app's own ones to tap, and new ones to type. Both apps only take a-z, 0-9 and dashes in new tags
+  const chips = h("div", {class: "tagged", role: "group", "aria-label": "Tags"});
+  const chosen = h("span", {class: "soft"});
+  const drawTags = () => (chosen.textContent = f.tags.length ? "Chosen: " + f.tags.join(", ") : "Optional", chips).replaceChildren(...[...p.setup.tags, ...f.made].map((t) =>
+    h("button", {type: "button", class: "tag", "aria-pressed": String(f.tags.includes(t)), onclick: () => {
+      f.tags = f.tags.includes(t) ? f.tags.filter((x) => x !== t) : [...f.tags, t]; drawTags();
+    }}, t)));
+  const make = () => {
+    const text = f.typed.trim().toLowerCase(), known = [...p.setup.tags, ...f.made].find((t) => t.toLowerCase() === text);
+    const t = known || text.replace(/[\s_]+/g, "-");
+    if (!known && !/^[a-z0-9-]{1,50}$/.test(t)) { tell("A new tag can only have the letters a to z, numbers and dashes.", true); return false; }
+    if (!known && !f.made.includes(t)) f.made.push(t);
+    if (!f.tags.includes(t)) f.tags.push(t);
+    f.typed = fresh.value = ""; drawTags();
+    return true;
+  };
+  const [fresh, freshL] = field("New tag", f.typed, {maxlength: "50", autocapitalize: "none", enterkeyhint: "done",
+    oninput: (e) => { f.typed = e.target.value; }, onkeydown: (e) => { if (e.key === "Enter" && f.typed.trim()) { e.preventDefault(); make(); } }});
+  drawTags();
   const go = h("button", {class: "main", type: "button", disabled: !p.folder, onclick: async () => {
+    if (f.typed.trim() && !make()) return;
     keep(); remember("profile-" + app.id, f.profile); go.disabled = true; go.textContent = "Adding…";
     try {
       const out = await api("add", {ids: p.ids, app: p.app, key: p.key.key, title: p.key.title, folder: p.folder,
-        profile: Number(f.profile), monitor: f.monitor, series_type: f.type});
+        profile: Number(f.profile), monitor: f.monitor, series_type: f.type, tags: f.tags});
       if (!out.show) { done(out); return refresh(); }
       tell(`Added ${label}. Which episode is this?`);
       if (picker === p) { Object.assign(p, {mode: "pick", key: null, results: null}); const show = {id: out.show, title: label}; attention(); openShow(p, show); }
@@ -431,6 +451,8 @@ function addForm(p, app, label) {
     folders.length > 1 && h("div", {class: "stackish"}, h("strong", {}, "Folder"), h("div", {class: "list"}, folders.map((x) =>
       choice(folderName(x.path, folders), [x.path, x.free && `${Math.round(x.free / 2 ** 30).toLocaleString()} GB free`].filter(Boolean).join("  ·  "), p.folder === x.path, () => { keep(); p.folder = x.path; drawChoices(); })))),
     h("div", {class: "grid"}, profileL, monitorL, show && typeL),
+    h("div", {class: "stackish"}, h("strong", {}, "Tags"), chosen, chips, h("div", {class: "newtag"}, freshL,
+      h("button", {type: "button", onclick: () => { if (f.typed.trim()) make(); fresh.focus(); }}, "Add tag"))),
     h("p", {class: "soft"}, `Telegarr only adds it. It never asks ${app.name} to search.`),
     h("div", {class: "acts"}, go));
 }
