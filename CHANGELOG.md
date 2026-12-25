@@ -2,6 +2,14 @@
 
 Version format: MAJOR.MINOR.PATCH. Every update gets a new number.
 
+## 0.10.2 — 2026-12-24
+- Discord alerts can show Telegarr's logo beside its name, like Radarr's and Sonarr's. Press "Use the
+  Telegarr logo" under Settings > Connect
+
+## 0.10.1 — 2026-12-24
+- Fixed: phones showed "Sent an image" for a Discord alert with a poster. They show the reason again, and
+  which video it is about
+
 ## 0.10.0 — 2026-12-24
 - **Posters in Discord alerts**, when Telegarr knows which title it is
 - **Logs like Radarr's and Sonarr's:** System > Events with levels, and System > Log files to download.
