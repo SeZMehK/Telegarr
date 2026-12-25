@@ -44,11 +44,22 @@ def lookup(app, text):
             for x in found[:20] if x.get(key)]
 
 
+class NotReady(Attention):
+    """The app finds the title by name, but can't load it yet. New TheTVDB entries wait for approval first."""
+
+
+def show_details(app, key):
+    """What Sonarr knows about a show it could add, or None while its entry isn't ready."""
+    found = app.call("GET", f"series/lookup?term=tvdb%3A{int(key)}", timeout=60) or []
+    return next((s for s in found if s.get("tvdbId") == int(key)), None)
+
+
 def listed(app, text, year=None):
-    """Is a title out there yet that is called this? Only a clear match counts, as nobody is looking."""
+    """Can a title that is called this be added yet? Only a clear match counts, as nobody is looking."""
     for x in lookup(app, text):
         if similarity(text, x["title"]) >= MIN_SIMILARITY and (not year or not x["year"] or abs(x["year"] - year) <= 1):
-            return x
+            if app.kind == "radarr" or x["in_library"] or show_details(app, x["key"]):
+                return x
     return None
 
 
@@ -74,10 +85,10 @@ def add_title(app, key, folder, profile, monitor="none", series_type="standard")
     else:
         if monitor not in ("none", "future", "all") or series_type not in ("standard", "daily", "anime"):
             raise Attention("Pick what to monitor and the kind of show.")
-        found = app.call("GET", f"series/lookup?term=tvdb%3A{int(key)}", timeout=60) or []
-        x = next((s for s in found if s.get("tvdbId") == int(key)), None)
+        x = show_details(app, key)
         if not x:
-            raise Attention(f"{app.name} can't find that show any more.")
+            raise NotReady(f"{app.name} finds this show by name, but can't load it yet. Its TheTVDB entry is probably "
+                           "still waiting for approval. Press Keep checking, and Telegarr alerts you when it can be added.")
         body = {**x, "monitored": monitor != "none", "seasonFolder": True, "seriesType": series_type,
                 "monitorNewItems": "none" if monitor == "none" else "all",
                 "addOptions": {"monitor": monitor, "searchForMissingEpisodes": False, "searchForCutoffUnmetEpisodes": False}}
