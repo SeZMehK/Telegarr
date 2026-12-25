@@ -2,6 +2,10 @@
 
 Version format: MAJOR.MINOR.PATCH. Every update gets a new number.
 
+## 0.7.2 — 2026-12-24
+- When you add a title, each folder shows its own name first, with the full path below it. Long paths ran
+  off the side on phones
+
 ## 0.7.1 — 2026-12-24
 - A show whose TheTVDB entry still waits for approval can be found by name but not added. Telegarr now
   says so, and "Keep checking" waits until the show can really be added
