@@ -2,6 +2,10 @@
 
 Version format: MAJOR.MINOR.PATCH. Every update gets a new number.
 
+## 0.7.1 — 2026-12-24
+- A show whose TheTVDB entry still waits for approval can be found by name but not added. Telegarr now
+  says so, and "Keep checking" waits until the show can really be added
+
 ## 0.7.0 — 2026-12-24
 - **Whole seasons at once:** episodes of one show that need the same answer share a card, and one alert.
   Add or choose the show once, and every episode finds its own place

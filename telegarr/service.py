@@ -554,6 +554,12 @@ class Drop:
         self.state.save()
         return found
 
+    def not_found(self, mids):
+        """It turned out that it can't be added yet, so offer to keep checking again."""
+        for m in mids:
+            self.entry(m).pop("found", None)
+        self.state.save()
+
     def unwatch(self, mids):
         for m in mids:
             self.entry(m).pop("watch", None)

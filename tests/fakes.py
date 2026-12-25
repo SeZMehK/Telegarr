@@ -92,6 +92,8 @@ class FakeArr(BaseHTTPRequestHandler):
             return self.reply([e for e in me.episodes if e["seriesId"] == int(query["seriesId"])])
         if what in ("movie/lookup", "series/lookup"):
             term = query["term"].removeprefix("tvdb:")
+            if term != query["term"] and term in me.drafts:
+                return self.reply([])                 # found by name, but not approved yet
             return self.reply([x for x in me.web if squash(term) in squash(x["title"]) or term == str(x.get("tvdbId"))])
         if what == "movie/lookup/tmdb":
             return self.reply(next(x for x in me.web if x["tmdbId"] == int(query["tmdbId"])))
@@ -183,7 +185,7 @@ def world(tmp_path, monkeypatch):
         """One more Radarr or Sonarr. Returns (what it holds, the Arr for it)."""
         server = ThreadingHTTPServer(("127.0.0.1", 0), FakeArr)
         server.world = w
-        server.me = me = NS(kind=kind, app_dir=f"/app/{folder}", movies=[], series=[], episodes=[], web=[], added=[])
+        server.me = me = NS(kind=kind, app_dir=f"/app/{folder}", movies=[], series=[], episodes=[], web=[], added=[], drafts=[])
         me.__dict__.update(data)
         threading.Thread(target=server.serve_forever, daemon=True).start()
         w.servers.append(server)

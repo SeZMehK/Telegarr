@@ -16,7 +16,7 @@ from . import __version__, notify
 from .arr import KINDS, Arr, Ask, Attention, app_sees_folder, check_app, ep_label
 from .auth import SESSION_DAYS, Sessions, check_password
 from .config import CONFIG, app_list, set_apps, write_private
-from .importing import add_title, choices, episodes_after_adding, lookup
+from .importing import NotReady, add_title, choices, episodes_after_adding, lookup
 from .matching import parse, pick_episodes, search
 from .service import Refused, make_apps
 from .signin import SignIn, SignInError, choose, open_socket, save_channel
@@ -251,8 +251,12 @@ class UI:
         b = await body(request)
         mids, app = self.mids(b), self.app(b["app"])
         mid, stem = mids[0], [self.drop.entry(m)["stem"] for m in mids][0]
-        new = await asyncio.to_thread(add_title, app, int(b["key"]), str(b["folder"]), int(b["profile"]),
-                                      str(b.get("monitor") or "none"), str(b.get("series_type") or "standard"))
+        try:
+            new = await asyncio.to_thread(add_title, app, int(b["key"]), str(b["folder"]), int(b["profile"]),
+                                          str(b.get("monitor") or "none"), str(b.get("series_type") or "standard"))
+        except NotReady:
+            self.drop.not_found(mids)
+            raise
         log.info("Added to %s: %s", app.name, str(b.get("title") or "")[:200])
         if app.kind == "radarr":
             ids = {"movie": new}

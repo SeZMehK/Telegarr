@@ -283,3 +283,25 @@ def test_names_watching_and_queue(ui):
         assert (await (await c.get("/api/settings")).json())["hours"] == hours
     ui.run(steps)
     assert len(ui.imports) == 1
+
+
+def test_a_show_that_waits_for_approval(ui):
+    """TheTVDB lists new entries by name before their details can be loaded."""
+    ui.sonarr.drafts.append("88")
+    forward(ui, ui.d, 11, "Other Thing S01E01.mkv")
+
+    async def steps(c):
+        assert len(await (await c.get("/api/lookup?app=sonarr&q=other")).json()) == 1
+        ui.d.state.d["attention"]["11"]["found"] = {"title": "Other Thing"}
+        add = {"id": 11, "app": "sonarr", "key": 88, "folder": "/media/One", "profile": 4}
+        status, out = await post(c, "add", **add)
+        assert status == 400 and "waiting for approval" in out["error"] and ui.sonarr.added == []
+        assert ui.d.view()["attention"][0]["found"] is None
+        watch = {"ids": [11], "app": "sonarr", "q": "Other Thing", "on": True}
+        assert (await post(c, "watch", **watch))[1] == {"found": False}
+        ui.sonarr.drafts.clear()                                     # approved
+        ui.d.state.d["attention"]["11"]["watch"]["next"] = 0
+        await ui.d.look_for_titles()
+        assert ui.d.view()["attention"][0]["found"]["title"] == "Other Thing"
+        assert (await post(c, "add", **add))[0] == 200
+    ui.run(steps)
