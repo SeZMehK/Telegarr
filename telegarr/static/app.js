@@ -37,7 +37,7 @@ async function act(work, done) {
   await refresh(true);
 }
 
-const size = (n) => n >= 1e9 ? (n / 2 ** 30).toFixed(2) + " GB" : Math.max(1, Math.round(n / 2 ** 20)) + " MB";
+const size = (n) => n >= 1e12 ? (n / 2 ** 40).toFixed(2) + " TB" : n >= 1e9 ? (n / 2 ** 30).toFixed(2) + " GB" : Math.max(1, Math.round(n / 2 ** 20)) + " MB";
 function when(at) {
   const d = new Date(at * 1000), now = new Date(), time = d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit"});
   if (d.toDateString() === now.toDateString()) return "Today, " + time;
@@ -202,15 +202,28 @@ function active(a, cancel) {
     a.stage === "downloading" && h("div", {id: "rate", class: "soft"}));
 }
 
+let wanted = "";          // what is typed in the search box of History
+
 function history() {
-  const list = state.history.filter((x) => filter === "All" || x.kind === (filter === "Movies" ? "radarr" : "sonarr"));
-  body(h("div", {class: "tabs", role: "group", "aria-label": "Show"}, ["All", "Movies", "Episodes"].map((f) =>
+  const words = wanted.toLowerCase().split(/\s+/).filter(Boolean), typing = document.activeElement?.id === "find";
+  const list = state.history.filter((x) => (filter === "All" || x.kind === (filter === "Movies" ? "radarr" : "sonarr")) &&
+    words.every((w) => `${x.title} ${x.file} ${x.app}`.toLowerCase().includes(w)));
+  const t = state.totals, all = t.radarr + t.sonarr, many = (n, one) => `${n.toLocaleString()} ${one}${n === 1 ? "" : "s"}`;
+  const search = h("input", {id: "find", type: "search", value: wanted, "aria-label": "Search in History", placeholder: "Search titles and file names",
+    oninput: (e) => { wanted = e.target.value; shown = ""; draw(); }});
+  body(all > 0 && h("p", {class: "soft"}, [many(t.radarr, "movie"), many(t.sonarr, "episode"),
+      t.bytes > 0 && size(t.bytes) + (t.since ? " since " + new Date(t.since * 1000).toLocaleDateString([], {month: "short", day: "numeric", year: "numeric"}) : "")]
+      .filter(Boolean).join("  ·  ")),
+    state.history.length > 0 && search,
+    h("div", {class: "tabs", role: "group", "aria-label": "Show"}, ["All", "Movies", "Episodes"].map((f) =>
       h("button", {type: "button", "aria-pressed": String(filter === f), onclick: () => { filter = f; draw(); }}, f))),
     list.length ? h("div", {class: "box"}, h("table", {},
       h("thead", {}, h("tr", {}, ["Imported as", "App", "Matched by", "When"].map((t) => h("th", {scope: "col"}, t)))),
       h("tbody", {}, list.map((x) => h("tr", {}, h("th", {scope: "row", title: x.file}, pictured(x.title_id && {app: x.app_id, id: x.title_id}, x.title)), h("td", {}, x.app),
         h("td", {}, x.how), h("td", {class: "soft"}, when(x.at)))))))
-      : h("p", {class: "empty"}, "Nothing here yet. Imports from this version on are listed here."));
+      : h("p", {class: "empty"}, state.history.length ? "Nothing matches." : "Nothing here yet. Your imports are listed here."),
+    state.history.length >= 500 && h("p", {class: "soft"}, "The last 500 imports are listed. The totals count all of them."));
+  if (typing) { search.focus(); search.setSelectionRange(wanted.length, wanted.length); }
 }
 
 // ---------------------------------------------------------------- needs attention
@@ -234,7 +247,7 @@ function attention() {
 const apart = new Set();            // groups a person chose to handle one by one
 
 function card(list) {
-  const a = list[0], ids = list.map((x) => x.id), n = ids.length;
+  const a = list[0], ids = list.map((x) => x.id), n = ids.length, files = list.filter((x) => x.downloaded).length;
   const open_ = picker && ids.includes(picker.id) ? picker : null;
   if (open_) open_.ids = ids;
   const home = appOf(a.app) || state.apps.find((x) => x.kind === a.kind) || state.apps[0];
@@ -249,6 +262,7 @@ function card(list) {
       h("summary", {}, "Show the files"), h("ul", {}, [...list].reverse().map((x) => h("li", {}, x.name)))),
     a.found && h("div", {class: "good"}, a.found.title + (a.found.year ? ` (${a.found.year})` : "") +
       (a.found.in_library ? " is in your library now. Press Try again." : " can be added now.")),
+    a.unlisted && h("div", {class: "soft"}, "Telegarr looks again every 6 hours, and imports it once it's listed." + (a.looked ? ` Last looked: ${when(a.looked)}.` : "")),
     a.watch && h("div", {class: "soft"}, `Looking for “${a.watch.q}” once a day. Last looked: ${a.watch.last ? when(a.watch.last) : "not yet"}.`),
     have && h("div", {class: "versus"},
       h("div", {}, h("div", {class: "soft"}, "You have"), h("strong", {}, a.match.current || "A file Telegarr can't read the details of")),
@@ -267,13 +281,25 @@ function card(list) {
         : !a.found && h("button", {type: "button", onclick: () => keepChecking(ids, home, a.guess)}, "Keep checking")),
       h("button", {type: "button", onclick: () => act(() => api("retry", {ids}), "Trying again.")}, "Try again"),
       n > 1 && h("button", {type: "button", onclick: () => { apart.add(a.group); picker = null; attention(); }}, "One by one"),
-      h("button", {class: "plain", type: "button", onclick: () => act(() => api("dismiss", {ids}),
-        a.downloaded ? "Removed from this list. The file is still in the download folder." : "Removed from this list.")}, have ? "Keep mine" : n > 1 ? "Dismiss all" : "Dismiss")),
-    open_ && open_.mode !== "send" && h("div", {class: "picker", id: "picker"}),
+      h("button", {class: "plain", type: "button", "aria-expanded": files > 0 ? String(!!same("dismiss")) : null, onclick: () => {
+        if (!files) return act(() => api("dismiss", {ids}), "Removed from this list.");
+        picker = same("dismiss") ? null : {...panel(a, home?.id, "dismiss", ids), files}; attention();
+      }}, same("dismiss") ? "Close" : have ? "Keep mine" : n > 1 ? "Dismiss all" : "Dismiss")),
+    open_ && open_.mode === "dismiss" && dismissBox(ids, files),
+    open_ && !["send", "dismiss"].includes(open_.mode) && h("div", {class: "picker", id: "picker"}),
     open_ && open_.mode === "send" && open_.confirm && h("div", {class: "picker", id: "picker"}));
 }
 
 const opened = new Set();
+
+function dismissBox(ids, files) {
+  const go = (label, style, remove, done) => h("button", {class: style, type: "button", onclick: () => { picker = null; act(() => api("dismiss", {ids, delete: remove}), done); }}, label);
+  return h("div", {class: "panel alert", role: "alert"},
+    h("strong", {class: "warn"}, files === 1 ? "The video is already downloaded. Delete the file too?" : `${files} videos are already downloaded. Delete the files too?`),
+    h("p", {}, "This only touches Telegarr's download folder, never your library."),
+    h("div", {class: "acts"}, go(files === 1 ? "Delete the file" : "Delete the files", "amber", true, "Removed from this list, and the download is deleted."),
+      go(files === 1 ? "Keep the file" : "Keep the files", "", false, "Removed from this list. The download is still in the folder.")));
+}
 
 function keepChecking(ids, app, q) {
   return act(async () => {
@@ -449,12 +475,11 @@ function addForm(p, app, label) {
   const [fresh, freshL] = field("New tag", f.typed, {maxlength: "50", autocapitalize: "none", enterkeyhint: "done",
     oninput: (e) => { f.typed = e.target.value; }, onkeydown: (e) => { if (e.key === "Enter" && f.typed.trim()) { e.preventDefault(); make(); } }});
   drawTags();
-  const go = h("button", {class: "main", type: "button", disabled: !p.folder, onclick: async () => {
-    if (f.typed.trim() && !make()) return;
-    keep(); remember("profile-" + app.id, f.profile); go.disabled = true; go.textContent = "Adding…";
+  const mine = () => ({folder: p.folder, profile: Number(f.profile), monitor: f.monitor, series_type: f.type, tags: f.tags});
+  const add = async (how, b) => {
+    b.disabled = true; b.textContent = "Adding…";
     try {
-      const out = await api("add", {ids: p.ids, app: p.app, key: p.key.key, title: p.key.title, folder: p.folder,
-        profile: Number(f.profile), monitor: f.monitor, series_type: f.type, tags: f.tags});
+      const out = await api("add", {ids: p.ids, app: p.app, key: p.key.key, title: p.key.title, ...how});
       if (!out.show) { done(out); return refresh(); }
       tell(`Added ${label}. Which episode is this?`);
       if (picker === p) { Object.assign(p, {mode: "pick", key: null, results: null}); const show = {id: out.show, title: label}; attention(); openShow(p, show); }
@@ -463,22 +488,52 @@ function addForm(p, app, label) {
       if (e.message !== "signed out") tell(e.message, true);
       if (picker === p) drawChoices();
     }
+  };
+  const go = h("button", {class: "main", type: "button", disabled: !p.folder, onclick: () => {
+    if (f.typed.trim() && !make()) return;
+    keep(); remember("profile-" + app.id, f.profile); add(mine(), go);
   }}, p.folder ? "Add " + label : "Choose a folder first");
-  return h("div", {class: "panel"},
+  // Presets: one tap adds the title. What's chosen in the form can be kept as a new one
+  const folder = (x) => folders.some((y) => y.path === x) ? folderName(x, folders) : x;
+  const presets = p.setup.presets.length > 0 && h("div", {class: "stackish"}, h("strong", {}, "Add with a preset"), h("div", {class: "list"}, p.setup.presets.map((x) =>
+    h("button", {class: "choice", type: "button", onclick: (e) => add({folder: x.folder, profile: x.profile, monitor: x.monitor, series_type: x.type, tags: x.tags}, e.currentTarget)},
+      h("span", {}, x.name), h("span", {class: "soft"}, [folder(x.folder), profiles.find((y) => y.id === x.profile)?.name, ...x.tags].filter(Boolean).join("  ·  "))))),
+    h("strong", {}, "Or choose yourself"));
+  const [called, calledL] = field("Name for a preset", f.called || "", {maxlength: "40", placeholder: "Such as: Malayalam movie", oninput: (e) => { f.called = e.target.value; }});
+  const saver = h("button", {type: "button", onclick: async () => {
+    if (!p.folder) return tell("Choose a folder first.", true);
+    if (f.typed.trim() && !make()) return;
+    keep(); saver.disabled = true;
+    try {
+      const made = await api("presets", {app: p.app, name: called.value, ...mine()});
+      p.setup.presets = [...p.setup.presets.filter((x) => x.name.toLowerCase() !== made.name.toLowerCase()), made]; f.called = "";
+      tell(`Saved as “${made.name}”. Next time, one tap adds a title this way.`);
+      if (picker === p) drawChoices();
+    } catch (e) { if (e.message !== "signed out") tell(e.message, true); }
+    saver.disabled = false;
+  }}, "Save preset");
+  return h("div", {class: "panel"}, presets,
     folders.length > 1 && h("div", {class: "stackish"}, h("strong", {}, "Folder"), h("div", {class: "list"}, folders.map((x) =>
       choice(folderName(x.path, folders), [x.path, x.free && `${Math.round(x.free / 2 ** 30).toLocaleString()} GB free`].filter(Boolean).join("  ·  "), p.folder === x.path, () => { keep(); p.folder = x.path; drawChoices(); })))),
     h("div", {class: "grid"}, profileL, monitorL, show && typeL),
     h("div", {class: "stackish"}, h("strong", {}, "Tags"), chosen, chips, h("div", {class: "newtag"}, freshL,
       h("button", {type: "button", onclick: () => { if (f.typed.trim()) make(); fresh.focus(); }}, "Add tag"))),
     h("p", {class: "soft"}, `Telegarr only adds it. It never asks ${app.name} to search.`),
-    h("div", {class: "acts"}, go));
+    h("div", {class: "acts"}, go),
+    h("details", {open: !!f.called}, h("summary", {}, "Keep these choices as a preset"), h("div", {class: "newtag"}, calledL, saver)));
 }
 
 function replaceBox(p, app) {
+  if (p.asked !== p.app) {
+    p.asked = p.app; p.bin = null;
+    api("recycles?app=" + encodeURIComponent(p.app)).then((x) => { p.bin = x; if (picker === p) drawPicker(); }, () => {});
+  }
   return h("div", {class: "panel alert", role: "alert"},
     h("strong", {class: "warn"}, `Replace your file for ${p.pick.label}?`),
     h("p", {}, [p.pick.current && `You have: ${p.pick.current}.`, `This one: ${p.new}.`].filter(Boolean).join(" ")),
-    h("p", {}, `${app.name} will delete the file you have now and use this one. You can only get it back if ${app.name} has a Recycling Bin set.`),
+    h("p", {class: p.bin && !p.bin.bin && "bad"}, !p.bin ? `${app.name} will remove the file you have now and use this one. You can only get it back if ${app.name} has a Recycling Bin set.`
+      : p.bin.bin ? `${app.name} moves the file you have now to its Recycling Bin${p.bin.days ? ` and keeps it for ${p.bin.days} days` : ""}, and uses this one.`
+        : `${app.name} has no Recycling Bin, so the file you have now is deleted for good. You can set one in ${app.name} first, under Settings > Media Management.`),
     h("div", {class: "acts"}, h("button", {class: "amber", type: "button", onclick: async (e) => { e.currentTarget.disabled = true; await send(p, true); }},
       p.downloaded ? "Replace the file" : "Download and replace"),
       h("button", {type: "button", onclick: () => { picker = null; attention(); }}, "Keep the old file")));
@@ -689,6 +744,14 @@ async function settings() {
         if (await post(() => api("settings", {min_free_gb: Number(free.value || 0), hours: {on: timed.checked, from: from.value, to: to.value}}))) tell("Saved.");
         b.disabled = false;
       }}, "Save"))),
+    h("section", {class: "panel"}, h("h2", {}, "Presets"),
+      h("p", {class: "soft"}, "A folder, quality profile and tags under one name, to add titles with one tap. You make them where you add a title."),
+      s.presets.length > 0 && h("div", {class: "list"}, s.presets.map((x) => h("div", {class: "row known"},
+        h("div", {}, h("strong", {}, x.name), h("div", {class: "soft"}, [s.apps.find((a) => a.id === x.app)?.name, x.folder, ...x.tags].filter(Boolean).join("  ·  "))),
+        h("button", {type: "button", "aria-label": "Remove " + x.name, onclick: async (e) => {
+          const line = e.currentTarget.closest(".known");
+          if (await post(() => api("presets/delete", {id: x.id}))) line.remove();
+        }}, "Remove"))))),
     h("section", {class: "panel"}, h("h2", {}, "Remembered names"),
       h("p", {class: "soft"}, "When you pick the show for a name Telegarr didn't recognise, later episodes with that name go there too. Forget one if it was wrong."),
       names.length > 0 && h("div", {class: "list"}, names.map((n) => h("div", {class: "row known"},
@@ -697,6 +760,46 @@ async function settings() {
           const line = e.currentTarget.closest(".known");
           if (await post(() => api("names/forget", {key: n.key}))) line.remove();
         }}, "Forget"))))));
+}
+
+function backups() {
+  const [password, passwordL] = field("Your Telegarr password", "", {type: "password", autocomplete: "current-password"});
+  const save = h("button", {class: "main", type: "button", onclick: async () => {
+    save.disabled = true;
+    try {
+      const data = await api("backup", {password: password.value}); password.value = "";
+      const day = new Date(data.made * 1000), two = (n) => String(n).padStart(2, "0");
+      const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 1)], {type: "application/json"}));
+      const a = h("a", {href: url, download: `telegarr-backup-${day.getFullYear()}-${two(day.getMonth() + 1)}-${two(day.getDate())}.json`});
+      document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+      tell("Backup downloaded. Keep it somewhere safe.");
+    } catch (e) { if (e.message !== "signed out") tell(e.message, true); }
+    save.disabled = false;
+  }}, "Download backup");
+  const file = h("input", {type: "file", accept: ".json,application/json"}), ready = h("div", {class: "stackish"});
+  file.addEventListener("change", async () => {
+    ready.replaceChildren();
+    if (!file.files.length) return;
+    let data;
+    try { data = JSON.parse(await file.files[0].text()); if (!data.telegarr || !Array.isArray(data.settings.apps)) throw 0; }
+    catch { return ready.replaceChildren(h("p", {class: "bad"}, "That isn't a Telegarr backup.")); }
+    const go = h("button", {class: "amber", type: "button", onclick: async () => {
+      go.disabled = true;
+      try {
+        const out = await api("restore", data);
+        await general(); tell(out.problems.length ? "Restored, but look at this: " + out.problems.join(" ") : "Restored.", out.problems.length > 0); refresh();
+      } catch (e) { if (e.message !== "signed out") tell(e.message, true); go.disabled = false; }
+      window.scrollTo(0, 0);
+    }}, "Restore it");
+    ready.replaceChildren(h("p", {}, `Made: ${when(data.made)}, with Telegarr ${data.telegarr}. Apps: ${data.settings.apps.map((x) => x.name).join(", ") || "none"}. ` +
+      `Remembered names: ${Object.keys(data.names || {}).length}. Presets: ${(data.settings.presets || []).length}. Imports: ${(data.history || []).length}.`),
+      h("p", {class: "warn"}, "This replaces your settings under Apps, Connect and General. Names and history are added to what you have."), h("div", {class: "acts"}, go));
+  });
+  return h("section", {class: "panel"}, h("h2", {}, "Backup"),
+    h("p", {class: "soft"}, "Your settings, presets, remembered names and history in one file. Your Telegram sign-in and password aren't in it."),
+    h("p", {class: "warn"}, "The keys of your apps and your webhook addresses are in it, so keep it private."),
+    h("div", {class: "grid"}, passwordL), h("div", {class: "acts"}, save),
+    h("h2", {}, "Restore"), h("label", {}, "Backup file", file), ready);
 }
 
 async function general() {
@@ -712,6 +815,7 @@ async function general() {
       if (await post(() => api("general", {log_level: level.value}))) tell("Saved.");
       b.disabled = false;
     }}, "Save"))),
+    backups(),
     h("p", {class: "soft"}, "To change the password for these pages, run ", h("code", {}, "telegarr password"), " in the terminal."),
     h("div", {class: "acts"}, h("button", {type: "button", onclick: async () => { try { await api("logout", {}); } catch {} login(); }}, "Sign out")));
 }

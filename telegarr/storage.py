@@ -69,3 +69,51 @@ def move_video(source, base, target):
         source.parent.rmdir()
     except OSError:
         pass
+
+
+# ---------------------------------------------------------------- unfinished downloads
+
+CHUNK = 512 * 1024                 # Telegram sends files in pieces of this size
+REWIND = 8 * CHUNK                 # the last pieces may not have reached the disk when something broke
+
+
+def resume_at(part, size):
+    """How much of an unfinished download can be kept, in whole pieces. 0 = start over."""
+    try:
+        have = part.stat().st_size
+    except OSError:
+        return 0
+    return 0 if not size or have > size else max(0, have - REWIND) // CHUNK * CHUNK
+
+
+def parts_of(base, mid):
+    return list((Path(base) / INCOMING).glob(f"{int(mid)}-*.part"))
+
+
+def drop_parts(bases, keep=None, mid=None):
+    """Delete unfinished downloads: of one message, or all but those of the messages to keep."""
+    for base in bases:
+        try:
+            parts = parts_of(base, mid) if mid is not None else [
+                p for p in (Path(base) / INCOMING).glob("*.part")
+                if not (p.stem.split("-")[0].isdigit() and int(p.stem.split("-")[0]) in keep)
+                and time.time() - p.stat().st_mtime > 3600]
+            for p in parts:
+                p.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def delete_video(base, target, size):
+    """Delete a finished download that nobody wants. Only that very file, inside our own folder."""
+    base = Path(base)
+    if not storage_ready(base) or target.is_symlink() or not target.is_file() or target.stat().st_size != size:
+        return False
+    if target.resolve().parent.parent != base.resolve():
+        return False
+    target.unlink()
+    try:
+        target.parent.rmdir()
+    except OSError:
+        pass
+    return True

@@ -21,13 +21,15 @@ from .matching import (MOVIE, check, describe, guess_title, name_key, norm, pars
 from .names import is_episode, strip_tags, target_name
 from .posters import Posters, remote_poster
 from .notify import Notifier
-from .storage import move_video, storage_ready, tidy
+from .storage import CHUNK, delete_video, drop_parts, move_video, resume_at, storage_ready, tidy
 from .telegram import NotReady, find_channel, make_client
 
 ATTEMPTS = 3
 CHECK_EVERY = 300                  # seconds between checks for missed messages
 SPEED_WINDOW = 15                  # seconds the shown download speed is averaged over
 WATCH_EVERY = 24 * 3600            # seconds between searches for a title that isn't listed yet
+UNLISTED_EVERY = 6 * 3600          # and between looks for an episode that Sonarr doesn't list yet
+PROGRESS = 32 * 1024**2            # a try that got this much further doesn't count as failed
 HISTORY = 500                      # how many imports to remember
 
 log = logging.getLogger("telegarr")
@@ -94,6 +96,13 @@ class State:
         self.d.setdefault("paused", False)
         self.d.setdefault("front", [])       # videos moved to the top of the queue, first one first
         self.d.setdefault("now", [])         # videos that don't wait for the download hours
+        if "totals" not in self.d:           # sizes are only known from now on
+            kinds = [x.get("kind", x["app"].lower()) for x in self.d["history"]]
+            self.d["totals"] = {"radarr": kinds.count("radarr"), "sonarr": kinds.count("sonarr"), "bytes": 0,
+                                "since": time.time() if kinds else None}
+        for a in self.d["attention"].values():       # from 0.10 or older
+            if a.get("single") and "unlisted" not in a:
+                a["unlisted"] = "doesn't list that episode" in a["why"]
         for a in self.d["attention"].values():       # from 0.5.0 or older
             if "kind" not in a:
                 a.update(app=a["app"].lower(), kind=a["app"].lower(), reason="unclear")
@@ -316,25 +325,29 @@ class Drop:
 
     async def fetch(self, base, job, target):
         """Download to .incoming, then move into place. Returns False if the message is gone."""
-        part = base / INCOMING / f"{job.id}.part"
-        for attempt in range(1, ATTEMPTS + 1):
+        attempt = 1
+        while attempt <= ATTEMPTS:
             await self.wait_for_storage(base, job)
             await self.going.wait()
             job.stage = "downloading"
-            job.got = 0
-            job.samples.clear()
-            job.progress(0)
+            part, start = None, 0
             try:
-                part.parent.mkdir(exist_ok=True)
-                if shutil.disk_usage(base).free < job.size + self.min_free:
-                    raise DownloadFailed("Not enough free space. Clear some, then forward it again.")
                 # Fetch the message again: file references expire while waiting in the queue
                 fresh = await self.client.get_messages(self.channel, ids=job.id)
                 if not fresh or not fresh.media:
                     return False
+                part = base / INCOMING / f"{job.id}-{getattr(fresh.document, 'id', 0)}.part"
+                part.parent.mkdir(exist_ok=True)
+                start = resume_at(part, job.size)
+                if shutil.disk_usage(base).free < job.size - start + self.min_free:
+                    raise DownloadFailed("Not enough free space. Clear some, then forward it again.")
+                job.got = start
+                job.samples.clear()
+                job.progress(start)
                 gb = job.size / 1024**3
-                log.info("Downloading %s%s (%.2f GB), attempt %d", job.stem, job.ext, gb, attempt)
-                await self.say(job.id, f"Downloading ({gb:.2f} GB): {job.stem}")
+                where = f" from {start * 100 // job.size}%" if start else ""
+                log.info("Downloading %s%s (%.2f GB)%s, attempt %d", job.stem, job.ext, gb, where, attempt)
+                await self.say(job.id, f"Downloading ({gb:.2f} GB){where}: {job.stem}")
                 last = time.monotonic()
 
                 async def progress(got, total):
@@ -349,8 +362,11 @@ class Drop:
                         last = time.monotonic()
                         await self.say(job.id, f"Downloading {got * 100 // total}% of {gb:.2f} GB: {job.stem}")
 
-                with part.open("wb") as f:
-                    await self.client.download_media(fresh, file=f, progress_callback=progress)
+                if start:
+                    await self.go_on(fresh, part, start, job.size, progress)
+                else:
+                    with part.open("wb") as f:
+                        await self.client.download_media(fresh, file=f, progress_callback=progress)
                 got = part.stat().st_size
                 if job.size and got != job.size:
                     raise IOError(f"incomplete: {got} of {job.size} bytes")
@@ -358,19 +374,45 @@ class Drop:
                 part.rename(target)
                 return True
             except asyncio.CancelledError:
-                part.unlink(missing_ok=True)
+                if job.cancelled and part:           # otherwise Telegarr is stopping, and goes on from here next time
+                    part.unlink(missing_ok=True)
                 raise
             except Attention:
                 raise
             except Exception as e:
                 log.warning("Attempt %d failed for %s: %s", attempt, job.stem, e)
-                if attempt < ATTEMPTS:
+                attempt = 1 if job.got - start >= PROGRESS else attempt + 1
+                try:
+                    # Going on failed twice, and not for lack of a connection: the last try is from the start
+                    stuck = start and job.got <= start and attempt == ATTEMPTS and not isinstance(
+                        e, (ConnectionError, TimeoutError, EOFError))
+                    if part and (stuck or not resume_at(part, job.size)):
+                        part.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                if attempt <= ATTEMPTS:
                     await asyncio.sleep(20 * attempt)
-        try:
-            part.unlink(missing_ok=True)
-        except OSError:
-            pass
-        raise DownloadFailed(f"Download failed after {ATTEMPTS} tries. Forward it again to retry.")
+        raise DownloadFailed(f"Download failed after {ATTEMPTS} tries. Press Try again, or forward it again.")
+
+    async def go_on(self, message, part, start, size, progress):
+        """The rest of a file, from a whole piece on."""
+        with part.open("r+b") as f:
+            f.truncate(start)
+            f.seek(start)
+            # limit is only there to be big enough. As a divisor of the offset it also makes Telethon ask for
+            # plain pieces, exactly as it does for a whole file
+            stream = self.client.iter_download(message.media, offset=start, limit=start, request_size=CHUNK, file_size=size)
+            got = start
+            try:
+                while got < size:
+                    piece = await anext(stream, None)
+                    if not piece:
+                        break
+                    f.write(piece)
+                    got += len(piece)
+                    await progress(got, size)
+            finally:
+                await stream.close()
 
     async def handle(self, job):
         if job.choice:
@@ -447,7 +489,9 @@ class Drop:
         log.info("Imported [%s]: %s", app.name, label)
         self.state.d["history"].insert(0, {"title": label, "app": app.name, "kind": app.kind, "how": how,
                                            "app_id": app.id, "title_id": title_of(job.choice["ids"]),
-                                           "file": job.stem + job.ext, "at": time.time()})
+                                           "file": job.stem + job.ext, "at": time.time(), "size": job.size})
+        self.state.d["totals"][app.kind] += 1
+        self.state.d["totals"]["bytes"] += job.size
         # Earlier tries with the same file are settled too
         self.state.d["attention"] = {k: a for k, a in self.state.d["attention"].items()
                                      if (a["stem"], a["ext"]) != (job.stem, job.ext)}
@@ -513,7 +557,9 @@ class Drop:
                     self.close(job)
             finally:
                 self.active = None
-            await asyncio.to_thread(tidy, [a.local_dir for a in self.apps])
+            bases = [a.local_dir for a in self.apps]
+            await asyncio.to_thread(tidy, bases)
+            await asyncio.to_thread(drop_parts, bases, self.queued | {int(k) for k in self.state.d["attention"]})
 
     def held(self):
         """Why no download may start right now: "paused", "hours" or None."""
@@ -554,6 +600,7 @@ class Drop:
             await asyncio.sleep(600)
             try:
                 await self.look_for_titles()
+                await self.look_for_episodes()
             except Exception:
                 log.exception("Looking for new titles failed")
 
@@ -587,6 +634,35 @@ class Drop:
                 where = f"is in {app.name} now. Press Try again." if found["in_library"] else f"can be added to {app.name} now."
                 self.notifier.event("attention", "Found it", title, f"{title} {where}", app.name,
                                     self.picture(poster_of({"found": {**found, "app": app_id}}), found))
+
+    async def look_for_episodes(self):
+        """Episodes of new shows often get listed days later. Look again now and then, and go on once one is there."""
+        due = [int(k) for k, a in self.state.d["attention"].items()
+               if a.get("unlisted") and a.get("next", a["at"] + UNLISTED_EVERY) <= time.time()]
+        if due:
+            for app in self.apps:
+                app.forget()
+        for mid in due:
+            a = self.state.d["attention"].get(str(mid))
+            if not a or mid in self.busy or mid in self.queued:
+                continue
+            wait, there = UNLISTED_EVERY, True
+            try:
+                async with self.asking:
+                    await asyncio.to_thread(check, list(self.apps), a["stem"], a["size"], dict(self.state.d["names"]))
+            except Ask as e:
+                there = not e.data.get("unlisted")   # any other question is news, so ask that one
+            except (OSError, ValueError) as e:
+                log.info("Couldn't look for %s again: %s", a["stem"], e)
+                wait, there = 3600, False
+            if self.state.d["attention"].get(str(mid)) is not a or mid in self.busy:
+                continue                             # a person was faster
+            if there:
+                log.info("Listed now: %s", a["stem"])
+                await self.retry(mid)
+            else:
+                a.update(next=time.time() + wait, **({"looked": time.time()} if wait == UNLISTED_EVERY else {}))
+                self.state.save()
 
     async def watch(self, mids, app_id, q):
         """Search once now, then once a day. Returns the title if it is there already."""
@@ -714,12 +790,25 @@ class Drop:
         job.watch = {k: a[k] for k in ("watch", "found") if a.get(k)}
         await self.add(job)
 
-    def dismiss(self, mid):
+    async def dismiss(self, mid, delete=False):
+        """Take it off the list. delete: and the downloaded file with it. Returns whether a file was deleted."""
         a = self.entry(mid)
-        del self.state.d["attention"][str(mid)]
+        gone, bases = False, [app.local_dir for app in self.apps]
+        if delete:
+            job = Job(0, a["stem"], a["ext"], a["size"])
+            for base in bases:
+                gone = await asyncio.to_thread(delete_video, base, job.target(base), a["size"]) or gone
+            if gone:
+                log.info("Deleted: %s%s", a["stem"], a["ext"])
+                for x in self.state.d["attention"].values():
+                    if (x["stem"], x["ext"], x["size"]) == (a["stem"], a["ext"], a["size"]):
+                        x["downloaded"] = False
+        await asyncio.to_thread(drop_parts, bases, None, mid)
+        self.state.d["attention"].pop(str(mid), None)
         self.state.d["status"].pop(str(mid), None)
         self.state.save()
         log.info("Dismissed: %s", a["stem"])
+        return gone
 
     async def pick(self, mid, app_id, ids, replace=False):
         """Take a waiting video as what the person chose. Raises Ask unless they agreed to replace a file."""
@@ -789,13 +878,14 @@ class Drop:
                     "options": a.get("options"), "new": a.get("new") or size_text(a["size"] or 0),
                     "downloaded": a["downloaded"], "at": a["at"], "busy": int(k) in self.busy,
                     "guess": guess_title(a["stem"]), "group": group_of(a),
-                    "watch": a.get("watch"), "found": a.get("found"), "poster": poster_of(a)}
+                    "watch": a.get("watch"), "found": a.get("found"), "poster": poster_of(a),
+                    "unlisted": bool(a.get("unlisted")), "looked": a.get("looked")}
                    for k, a in self.state.d["attention"].items()]
         return {"active": show(self.active) if self.active else None,
                 "queue": [{**show(j), "now": j.id in self.state.d["now"]} for j in self.pending + self.checking],
                 "held": self.held(), "hours": self.hours if self.hours.get("on") else None,
                 "attention": sorted(waiting, key=lambda a: -a["at"]),
-                "history": self.state.d["history"]}
+                "history": self.state.d["history"], "totals": self.state.d["totals"]}
 
 
 def make_apps(cfg):

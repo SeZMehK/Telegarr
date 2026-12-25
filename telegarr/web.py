@@ -12,7 +12,7 @@ from pathlib import Path
 from aiohttp import web
 from telethon import utils
 
-from . import __version__, notify
+from . import __version__, backup, notify
 from .arr import KINDS, Arr, Ask, Attention, app_sees_folder, check_app, ep_label
 from .auth import SESSION_DAYS, Sessions, check_password
 from .config import CONFIG, app_list, set_apps, write_private
@@ -20,7 +20,7 @@ from .importing import NotReady, add_title, choices, episodes_after_adding, look
 from .matching import parse, pick_episodes, search
 from .logs import LEVELS
 from .posters import Posters, image_type
-from .service import Refused, make_apps
+from .service import Refused, State, make_apps
 from .signin import SignIn, SignInError, choose, open_socket, save_channel
 from .storage import prepare_folder, storage_ready
 from .telegram import own_channels
@@ -114,7 +114,9 @@ class UI:
                 web.post("/api/cancel", self.cancel), web.post("/api/retry", self.retry),
                 web.post("/api/dismiss", self.dismiss), web.post("/api/pick", self.pick),
                 web.get("/api/library", self.library), web.get("/api/episodes", self.episodes),
-                web.get("/api/lookup", self.lookup), web.get("/api/poster", self.poster), web.get("/api/choices", self.choices),
+                web.get("/api/lookup", self.lookup), web.get("/api/poster", self.poster), web.get("/api/choices", self.choices), web.get("/api/recycles", self.recycles),
+                web.post("/api/presets", self.save_preset), web.post("/api/presets/delete", self.delete_preset),
+                web.post("/api/backup", self.backup), web.post("/api/restore", self.restore),
                 web.post("/api/add", self.add), web.post("/api/show", self.show), web.post("/api/watch", self.watch),
                 web.post("/api/pause", self.pause), web.post("/api/top", self.top),
                 web.get("/api/events", self.events), web.post("/api/events/clear", self.clear_events),
@@ -129,9 +131,9 @@ class UI:
 
     # ---------------- sign-in
 
-    async def login(self, request):
+    async def wrong_password(self, request, password):
+        """The answer to send when the password is wrong, or None when it is right."""
         address = request.remote or "?"
-        password = (await body(request))["password"]
         async with self.login_lock:
             if self.sessions.blocked(address):
                 return bad("Too many wrong passwords. Wait 15 minutes and try again.", 429)
@@ -139,6 +141,12 @@ class UI:
                 self.sessions.failed(address)
                 log.warning("Web UI: wrong password from %s", address)
                 return bad("Wrong password.", 403)
+        return None
+
+    async def login(self, request):
+        wrong = await self.wrong_password(request, (await body(request))["password"])
+        if wrong:
+            return wrong
         response = web.json_response({"ok": True})
         response.set_cookie(COOKIE, self.sessions.create(), max_age=SESSION_DAYS * 86400, httponly=True,
                             samesite="Strict", secure=request.secure, path="/")
@@ -154,7 +162,7 @@ class UI:
 
     async def state(self, request):
         view = self.running.view() if self.running else {
-            "active": None, "queue": [], "attention": [], "history": [], "held": None, "hours": None}
+            "active": None, "queue": [], "attention": [], "history": [], "totals": {"radarr": 0, "sonarr": 0, "bytes": 0, "since": None}, "held": None, "hours": None}
         return web.json_response({**view, "apps": [{"id": a.id, "name": a.name, "kind": a.kind} for a in self.apps],
                                   "channel": self.cfg.get("channel") or "", "version": __version__,
                                   "problem": self.problem,
@@ -170,9 +178,10 @@ class UI:
         return web.json_response({"ok": True})
 
     async def dismiss(self, request):
-        for mid in self.mids(await body(request)):
-            self.drop.dismiss(mid)
-        return web.json_response({"ok": True})
+        b, gone = await body(request), 0
+        for mid in self.mids(b):
+            gone += await self.drop.dismiss(mid, b.get("delete") is True)
+        return web.json_response({"deleted": gone})
 
     @staticmethod
     def mids(b):
@@ -274,7 +283,36 @@ class UI:
         return web.Response(body=data, content_type=image_type(data), headers={"Cache-Control": "private, max-age=86400"})
 
     async def choices(self, request):
-        return web.json_response(await asyncio.to_thread(choices, self.app(request.query["app"])))
+        app = self.app(request.query["app"])
+        return web.json_response({**await asyncio.to_thread(choices, app),
+                                  "presets": [p for p in self.cfg.get("presets") or [] if p["app"] == app.id]})
+
+    async def recycles(self, request):
+        return web.json_response(await asyncio.to_thread(self.app(request.query["app"]).recycles))
+
+    async def save_preset(self, request):
+        """Folder, profile and tags under one name. Saving the same name again replaces it."""
+        b = await body(request)
+        app, name, tags = self.app(b["app"]), " ".join(str(b["name"]).split())[:40], b.get("tags") or []
+        if not name:
+            raise Refused("Give the preset a name.")
+        if not isinstance(tags, list) or not all(isinstance(t, str) and 0 < len(t) <= 50 for t in tags):
+            raise ValueError("tags")
+        have = await asyncio.to_thread(choices, app)
+        new = {"id": secrets.token_hex(4), "name": name, "app": app.id, "folder": str(b["folder"]), "profile": int(b["profile"]),
+               "monitor": str(b.get("monitor") or "none"), "type": str(b.get("series_type") or "standard"), "tags": tags}
+        if new["folder"] not in [f["path"] for f in have["folders"]] or new["profile"] not in [p["id"] for p in have["profiles"]]:
+            raise Refused(f"Pick one of {app.name}'s folders and quality profiles.")
+        others = [p for p in self.cfg.get("presets") or [] if (p["app"], p["name"].lower()) != (app.id, name.lower())]
+        if len(others) >= 50:
+            raise Refused("That's a lot of presets. Remove one first, under Settings > Apps.")
+        self.store({**self.cfg, "presets": [*others, new]})
+        return web.json_response(new)
+
+    async def delete_preset(self, request):
+        gone = (await body(request))["id"]
+        self.store({**self.cfg, "presets": [p for p in self.cfg.get("presets") or [] if p["id"] != gone]})
+        return web.json_response({"ok": True})
 
     async def add(self, request):
         """Add a missing title, then take the waiting video as that title."""
@@ -309,7 +347,8 @@ class UI:
         return web.json_response({"min_free_gb": self.cfg.get("min_free_gb", 20), "clock": time.strftime("%H:%M"),
                                   "hours": self.cfg.get("hours") or {"on": False, "from": "23:00", "to": "07:00"}, "apps": [
             {**{k: a[k] for k in ("id", "name", "kind", "url", "local_dir", "app_dir")},
-             "has_key": bool(a["key"])} for a in app_list(self.cfg)]})      # the key itself never leaves
+             "has_key": bool(a["key"])} for a in app_list(self.cfg)],
+            "presets": self.cfg.get("presets") or []})      # the key itself never leaves
 
     def store(self, new):
         write_private(CONFIG, new)
@@ -384,6 +423,7 @@ class UI:
             raise Refused("Videos are still on their way to it. Wait for them, or cancel them first.")
         cfg = dict(self.cfg)
         set_apps(cfg, left)
+        cfg["presets"] = [p for p in cfg.get("presets") or [] if p["app"] != app_id]
         self.store(cfg)
         return web.json_response({"ok": True})
 
@@ -577,6 +617,15 @@ class UI:
                                          f"{min_free / 1024**3:,.0f} GB."})
             else:
                 checks.append({"name": f"{name} folder", "ok": False, "detail": f"{app.local_dir} isn't available"})
+            if ok:
+                try:
+                    kept = await asyncio.to_thread(app.recycles)
+                except (OSError, ValueError, AttributeError):
+                    continue
+                checks.append({"name": f"{name} Recycling Bin", "ok": kept["bin"] or None, "detail":
+                               (f"Replaced files are kept for {kept['days']} days" if kept["days"] else "Replaced files are kept")
+                               if kept["bin"] else f"Replaced files are deleted for good. Set a Recycling Bin in {KINDS[app.kind]} "
+                               "under Settings > Media Management, with Show Advanced on."})
         return web.json_response({"version": __version__, "checks": checks})
 
     # ---------------- logs
@@ -615,6 +664,39 @@ class UI:
         self.store({**self.cfg, "log_level": level})
         self.logs.set_level()
         return web.json_response({"ok": True})
+
+    async def backup(self, request):
+        """Has every key in it, so it takes the password again."""
+        wrong = await self.wrong_password(request, (await body(request))["password"])
+        if wrong:
+            return wrong
+        log.info("Settings backup downloaded in the web UI")
+        return web.json_response(backup.make(self.cfg, (self.running.state if self.running else State()).d))
+
+    async def restore(self, request):
+        b = await body(request.clone(client_max_size=4 * 1024**2))
+        d = self.running
+        if d and (d.busy or d.active or d.pending or d.checking):
+            raise Refused("Videos are still in the queue. Restore when it's empty.")
+        try:
+            new = backup.read(b)
+        except backup.Broken as e:
+            raise Refused(str(e)) from e
+        cfg = {k: v for k, v in self.cfg.items() if k not in backup.KEEP}
+        cfg.update(new["settings"])
+        set_apps(cfg, new["apps"])
+        state = d.state if d else State()
+        backup.merge(state.d, new)
+        self.store(cfg)
+        state.save()
+        self.logs.set_level()
+        problems = []
+        for app in self.apps:                        # the folders may be new to this Telegarr
+            problem = await asyncio.to_thread(prepare_folder, app.local_dir)
+            if problem:
+                problems.append(f"{app.name} download folder: {problem}.")
+        log.info("Settings restored from a backup")
+        return web.json_response({"problems": problems})
 
     async def latest(self, request):
         found, why = await asyncio.to_thread(latest_version)

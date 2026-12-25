@@ -2,6 +2,18 @@
 
 Version format: MAJOR.MINOR.PATCH. Every update gets a new number.
 
+## 0.11.0 — 2026-12-25
+- **Downloads go on where they stopped** after a lost connection, a long pause or a restart, instead of
+  starting from zero
+- **Presets:** keep a folder, quality profile and tags under one name, and add titles with one tap
+- **Unlisted episodes:** when Sonarr doesn't list an episode yet, Telegarr looks again every 6 hours and
+  imports it once it's there
+- **Recycling Bin:** the warning before you replace a file says whether you can get the old one back, and
+  System shows which of your apps have no Recycling Bin
+- **Dismiss** can delete the downloaded file too
+- **History** has a search box and totals
+- **Backup and restore** of your settings, presets, remembered names and history, under Settings > General
+
 ## 0.10.2 — 2026-12-24
 - Discord alerts can show Telegarr's logo beside its name, like Radarr's and Sonarr's. Press "Use the
   Telegarr logo" under Settings > Connect

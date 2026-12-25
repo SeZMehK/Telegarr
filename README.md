@@ -44,7 +44,8 @@ Telegarr checks your libraries **before** it downloads anything:
 Then it downloads and imports. These wait under **Needs attention** in the web UI instead:
 
 - **You already have it.** You see both copies side by side, and can replace yours or keep it.
-- **It isn't in your library.** Add it right there: pick the title, folder, quality profile and tags. Telegarr
+- **It isn't in your library.** Add it right there: pick the title, folder, quality profile and tags, or use a
+  preset you saved. Telegarr
   never makes Radarr or Sonarr search for it.
 - **Two of your apps have it.** Choose where it goes.
 - **It isn't clear what it is.** Pick the right title yourself.
@@ -173,6 +174,10 @@ addresses are left out, but file names, folders and local addresses aren't, so l
   folder. `telegarr setup` in the terminal only handles the first of each.
 - **Different paths:** if Radarr or Sonarr sees the same folder at another path, setup asks for it.
 - **Protected channels:** Telegram doesn't allow forwarding from channels that restrict saving.
+- **Backup:** under **Settings > General**. The file holds the keys of your apps and your webhook addresses,
+  so keep it private. Your Telegram sign-in and password aren't in it.
+- **Recycling Bin:** set one in Radarr and Sonarr (**Settings > Media Management**, with Show Advanced on).
+  Otherwise a file you replace is gone for good.
 - **Queue:** on the Activity page you can pause downloads or move a video to the top. Under
   **Settings > Apps** you can limit downloads to certain hours.
 - **Free space:** downloads stop when less than 20 GB would be left. You can change that under
