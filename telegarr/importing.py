@@ -7,6 +7,7 @@ import urllib.parse
 
 from .arr import Ask, Attention, file_entry, reasons
 from .matching import MIN_SIMILARITY, describe, refuse_replacing, similarity
+from .posters import remote_poster
 
 
 def import_video(app, folder, ids, how, replace=False, picked=False):
@@ -41,7 +42,8 @@ def lookup(app, text):
     what, key, have = numbers(app)
     found = app.call("GET", f"{what}/lookup?term={urllib.parse.quote(text)}", timeout=60) or []
     return [{"key": x[key], "title": x.get("title") or "", "year": x.get("year") or None,
-             "overview": (x.get("overview") or "")[:220], "in_library": have.get(x[key])}
+             "overview": (x.get("overview") or "")[:220], "in_library": have.get(x[key]),
+             "poster": remote_poster(x)}
             for x in found[:20] if x.get(key)]
 
 

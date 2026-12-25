@@ -138,7 +138,7 @@ function activity() {
     state.held === "hours" && state.queue.length > 0 && h("p", {class: "warn"}, `New downloads start at ${state.hours.from}. Use “Now” for one that can't wait.`),
     state.queue.length ? h("div", {class: "box"}, h("table", {},
       h("thead", {}, h("tr", {}, ["Video", "Goes to", "Size", ""].map((t) => h("th", {scope: "col"}, t)))),
-      h("tbody", {}, state.queue.map((q, i) => h("tr", {}, h("th", {scope: "row"}, q.name, q.label && h("div", {class: "soft"}, q.label)),
+      h("tbody", {}, state.queue.map((q, i) => h("tr", {}, h("th", {scope: "row"}, pictured(q.poster, q.name, q.label && h("div", {class: "soft"}, q.label))),
         h("td", {}, q.stage === "checking" ? h("span", {class: "soft"}, "Checking your library…") : q.app),
         h("td", {}, size(q.size)), h("td", {class: "end"},
           state.held === "hours" && !q.now && h("button", {class: "plain", type: "button", "aria-label": "Download now: " + q.name,
@@ -151,6 +151,20 @@ function activity() {
       h("span", {class: "warn"}, n === 1 ? "1 video needs your help" : n + " videos need your help"),
       h("button", {class: "amber", type: "button", onclick: () => open("attention")}, "Review"))));
 }
+
+// A poster, or an empty frame of the same size when there is none
+const missing = new Set();
+function poster(of, style = "") {
+  const frame = () => h("span", {class: "poster none " + style});
+  if (!of) return frame();
+  const src = "/api/poster?" + new URLSearchParams(of);
+  if (missing.has(src)) return frame();
+  return h("img", {class: "poster " + style, alt: "", loading: "lazy", decoding: "async", src, onerror: (e) => {
+    missing.add(src); setTimeout(() => missing.delete(src), 60000);
+    e.currentTarget.replaceWith(frame());
+  }});
+}
+const pictured = (of, ...text) => h("div", {class: "pictured"}, poster(of), h("div", {}, text));
 
 function lasts(s) {
   if (s < 60) return "under a minute left";
@@ -180,8 +194,8 @@ function active(a, cancel) {
   };
   const doing = {waiting: "Waiting for the storage", downloading: `Downloading ${pct}%`, importing: "Downloaded"}[a.stage] || "Starting";
   return h("section", {class: "panel", "aria-label": "Now"},
-    h("div", {class: "row"}, h("div", {}, h("div", {class: "name"}, a.name),
-      h("div", {class: "soft"}, [size(a.size), a.label ? `${a.label}, going to ${a.app}` : `going to ${a.app}`].join("  ·  "))),
+    h("div", {class: "row"}, h("div", {class: "pictured"}, a.poster && poster(a.poster, "big"), h("div", {}, h("div", {class: "name"}, a.name),
+      h("div", {class: "soft"}, [size(a.size), a.label ? `${a.label}, going to ${a.app}` : `going to ${a.app}`].join("  ·  ")))),
       h("button", {type: "button", disabled: importing, onclick: cancel}, "Cancel")),
     h("div", {class: "flow"}, step("Received", 100), step(doing, importing ? 100 : pct, !importing),
       step("Match", importing ? 100 : 0), step("Import", 0, importing)),
@@ -194,7 +208,7 @@ function history() {
       h("button", {type: "button", "aria-pressed": String(filter === f), onclick: () => { filter = f; draw(); }}, f))),
     list.length ? h("div", {class: "box"}, h("table", {},
       h("thead", {}, h("tr", {}, ["Imported as", "App", "Matched by", "When"].map((t) => h("th", {scope: "col"}, t)))),
-      h("tbody", {}, list.map((x) => h("tr", {}, h("th", {scope: "row", title: x.file}, x.title), h("td", {}, x.app),
+      h("tbody", {}, list.map((x) => h("tr", {}, h("th", {scope: "row", title: x.file}, pictured(x.title_id && {app: x.app_id, id: x.title_id}, x.title)), h("td", {}, x.app),
         h("td", {}, x.how), h("td", {class: "soft"}, when(x.at)))))))
       : h("p", {class: "empty"}, "Nothing here yet. Imports from this version on are listed here."));
 }
@@ -229,7 +243,8 @@ function card(list) {
     onclick: () => { picker = same(mode) ? null : panel(a, home.id, mode, ids); attention(); }}, same(mode) ? "Close" : label);
   const have = a.reason === "have" && a.match, first = a.reason === "missing" ? "add" : "pick";
   return h("section", {class: "panel"},
-    h("div", {}, h("div", {class: "name"}, n > 1 ? `${a.guess}: ${n} episodes` : a.name), h("div", {class: "warn"}, a.why)),
+    h("div", {class: "pictured"}, a.poster && poster(a.poster, "big"),
+      h("div", {}, h("div", {class: "name"}, n > 1 ? `${a.guess}: ${n} episodes` : a.name), h("div", {class: "warn"}, a.why))),
     n > 1 && h("details", {open: opened.has(a.group), ontoggle: (e) => { opened[e.currentTarget.open ? "add" : "delete"](a.group); }},
       h("summary", {}, "Show the files"), h("ul", {}, [...list].reverse().map((x) => h("li", {}, x.name)))),
     a.found && h("div", {class: "good"}, a.found.title + (a.found.year ? ` (${a.found.year})` : "") +
@@ -323,7 +338,9 @@ function drawPicker() {
   if (!p.results && !p.show) find();
 }
 
-function choice(label, extra, on, pick, style = "soft") {
+function choice(label, extra, on, pick, style = "soft", of) {
+  if (of !== undefined) return h("button", {class: "choice pic", type: "button", "aria-pressed": String(on), onclick: pick},
+    poster(of), h("span", {class: "words"}, h("span", {}, label), extra && h("span", {class: style}, extra)));
   return h("button", {class: "choice", type: "button", "aria-pressed": String(on), onclick: pick},
     h("span", {}, label), extra && h("span", {class: style}, extra));
 }
@@ -358,7 +375,7 @@ function drawChoices() {
       if (!m.in_library) p.pick = null;
       drawChoices();
       if (p.key || p.pick) document.getElementById("choices").lastElementChild.scrollIntoView({block: "nearest", behavior: "smooth"});
-    }, m.in_library ? "soft" : "soft about")) : h("p", {class: "soft"}, p.q.trim() ? "Nothing found. Try another spelling." : "Type a title.");
+    }, m.in_library ? "soft" : "soft about", m.in_library ? {app: p.app, id: m.in_library} : m.poster ? {app: p.app, new: m.key} : null)) : h("p", {class: "soft"}, p.q.trim() ? "Nothing found. Try another spelling." : "Type a title.");
     const it = state.attention.find((x) => x.id === p.id);
     if (it && it.reason === "missing" && !p.key && !p.pick && p.q.trim() && it.watch?.q !== p.q.trim()) below = h("div", {class: "row"},
       h("span", {class: "soft"}, "Not there yet?"), h("button", {type: "button", onclick: () => { const q = p.q.trim(); picker = null; keepChecking(p.ids, app, q); }}, `Keep checking for “${p.q.trim()}”`));
@@ -367,9 +384,9 @@ function drawChoices() {
   else if (!p.results.length) list = h("div", {class: "row"}, h("p", {class: "soft"}, "Not in your library."),
     h("button", {type: "button", onclick: () => { p.mode = "add"; p.results = null; attention(); }}, "Look for new titles"));
   else list = p.results.map((m) => app.kind === "radarr"
-    ? choice(titled(m), has(m), p.pick?.movie === m.id, choose({movie: m.id, label: titled(m), has_file: m.has_file}))
-    : many ? choice(titled(m), "", p.pick?.show === m.id, choose({show: m.id, label: titled(m), all: true}))
-      : choice(titled(m), "Show episodes", false, () => openShow(p, m)));
+    ? choice(titled(m), has(m), p.pick?.movie === m.id, choose({movie: m.id, label: titled(m), has_file: m.has_file}), "soft", {app: p.app, id: m.id})
+    : many ? choice(titled(m), "", p.pick?.show === m.id, choose({show: m.id, label: titled(m), all: true}), "soft", {app: p.app, id: m.id})
+      : choice(titled(m), "Show episodes", false, () => openShow(p, m), "soft", {app: p.app, id: m.id}));
   if (p.pick) below = h("div", {class: "acts"}, h("button", {class: "main", type: "button", onclick: async (e) => {
     e.currentTarget.disabled = true; await send(p, false);
   }}, p.pick.all ? `Use ${p.pick.label} for all ${p.ids.length}` : (p.downloaded ? "Import as " : "Download as ") + p.pick.label));

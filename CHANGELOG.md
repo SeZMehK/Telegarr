@@ -2,6 +2,10 @@
 
 Version format: MAJOR.MINOR.PATCH. Every update gets a new number.
 
+## 0.9.0 — 2026-12-24
+- **Posters** on Activity, History, Needs attention and in the search results. They come from your own
+  Radarr and Sonarr, or for new titles from TMDB and TheTVDB. Your browser only asks Telegarr for them
+
 ## 0.8.0 — 2026-12-24
 - **Tags** when you add a movie or show: tap the ones Radarr or Sonarr already has, or type a new one
 
