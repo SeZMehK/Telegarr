@@ -18,6 +18,7 @@ from .auth import SESSION_DAYS, Sessions, check_password
 from .config import CONFIG, app_list, set_apps, write_private
 from .importing import NotReady, add_title, choices, episodes_after_adding, lookup
 from .matching import parse, pick_episodes, search
+from .posters import Posters, image_type
 from .service import Refused, make_apps
 from .signin import SignIn, SignInError, choose, open_socket, save_channel
 from .storage import prepare_folder, storage_ready
@@ -63,7 +64,8 @@ async def guard(request, handler):
                                    "img-src 'self'; connect-src 'self'; manifest-src 'self'; form-action 'self'; "
                                    "base-uri 'none'; frame-ancestors 'none'",
         "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
-        "Cache-Control": "no-store" if request.path.startswith("/api/") else "no-cache"})
+        "Cache-Control": response.headers.get("Cache-Control") or (
+            "no-store" if request.path.startswith("/api/") else "no-cache")})
     return response
 
 
@@ -79,6 +81,7 @@ class UI:
         self.running, self.cfg, self.buffer = drop, cfg, buffer      # drop is None until Telegram is set up
         self.restart, self.problem = restart or asyncio.Event(), problem
         self.signin, self.account = SignIn(cfg), None
+        self.posters = Posters()
         self.sessions = Sessions()
         self.login_lock = asyncio.Lock()   # one password check at a time: they are slow on purpose
 
@@ -109,7 +112,7 @@ class UI:
                 web.post("/api/cancel", self.cancel), web.post("/api/retry", self.retry),
                 web.post("/api/dismiss", self.dismiss), web.post("/api/pick", self.pick),
                 web.get("/api/library", self.library), web.get("/api/episodes", self.episodes),
-                web.get("/api/lookup", self.lookup), web.get("/api/choices", self.choices),
+                web.get("/api/lookup", self.lookup), web.get("/api/poster", self.poster), web.get("/api/choices", self.choices),
                 web.post("/api/add", self.add), web.post("/api/show", self.show), web.post("/api/watch", self.watch),
                 web.post("/api/pause", self.pause), web.post("/api/top", self.top),
                 web.get("/api/names", self.names), web.post("/api/names/forget", self.forget_name),
@@ -241,7 +244,28 @@ class UI:
     async def lookup(self, request):
         """Titles that aren't in the library yet."""
         text = request.query.get("q", "").strip()[:200]
-        return web.json_response(await asyncio.to_thread(lookup, self.app(request.query["app"]), text) if text else [])
+        app = self.app(request.query["app"])
+        found = await asyncio.to_thread(lookup, app, text) if text else []
+        return web.json_response(self.posters.remember(app.id, found))
+
+    async def poster(self, request):
+        """The poster of a title in the library (id), or of one that a search found (new)."""
+        q, app = request.query, self.app(request.query["app"])
+        title, url = None, None
+        if "id" in q:
+            title = int(q["id"])
+        else:
+            new = int(q["new"])
+            waiting = self.running.state.d["attention"].values() if self.running else []
+            url = self.posters.found.get((app.id, new)) or next(
+                (a["found"].get("poster") for a in waiting if a.get("found")
+                 and (a["found"]["app"], a["found"]["key"]) == (app.id, new)), None)
+        data = None
+        if title or url:
+            data = await asyncio.get_running_loop().run_in_executor(self.posters.pool, self.posters.get, app, title, url)
+        if not data:
+            raise web.HTTPNotFound(reason="No poster.")
+        return web.Response(body=data, content_type=image_type(data), headers={"Cache-Control": "private, max-age=86400"})
 
     async def choices(self, request):
         return web.json_response(await asyncio.to_thread(choices, self.app(request.query["app"])))

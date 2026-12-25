@@ -74,6 +74,14 @@ class FakeArr(BaseHTTPRequestHandler):
         mine = ("movie", "moviefile") if me.kind == "radarr" else ("series", "episode", "episodefile")
         if kind in ("movie", "series", "episode", "episodefile") and kind not in mine:
             return self.reply({}, 404)
+        if kind == "mediacover":
+            assert self.headers["X-Api-Key"]
+            w.pictures += 1
+            data = me.posters.get(num)
+            self.send_response(200 if data else 404)
+            self.send_header("Content-Length", str(len(data or b"")))
+            self.end_headers()
+            return self.wfile.write(data or b"")
         if what == "system/status":
             return self.reply({"appName": me.kind.capitalize(), "version": "6"})
         if what == "filesystem":
@@ -184,14 +192,14 @@ class FakeTelegram:
 
 @pytest.fixture
 def world(tmp_path, monkeypatch):
-    w = NS(imports=[], errors=0, lose_answer=False, tg=FakeTelegram(), root=tmp_path, servers=[],
+    w = NS(imports=[], errors=0, pictures=0, lose_answer=False, tg=FakeTelegram(), root=tmp_path, servers=[],
            local=lambda p: tmp_path / p.removeprefix("/app/"))
 
     def start(kind, folder, **data):
         """One more Radarr or Sonarr. Returns (what it holds, the Arr for it)."""
         server = ThreadingHTTPServer(("127.0.0.1", 0), FakeArr)
         server.world = w
-        server.me = me = NS(kind=kind, app_dir=f"/app/{folder}", movies=[], series=[], episodes=[], web=[], added=[], drafts=[],
+        server.me = me = NS(kind=kind, app_dir=f"/app/{folder}", movies=[], series=[], episodes=[], web=[], added=[], drafts=[], posters={},
                          tags=[{"id": 1, "label": "kids"}, {"id": 2, "label": "4k_hdr"}])
         me.__dict__.update(data)
         threading.Thread(target=server.serve_forever, daemon=True).start()

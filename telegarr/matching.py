@@ -250,7 +250,7 @@ def match_episode(apps, name, names=None):
         info = parsed[app.id].get("parsedEpisodeInfo") or {}
         numbered = info.get("episodeNumbers") or info.get("absoluteEpisodeNumbers") or info.get("airDate")
         why = "doesn't list that episode, or not yet" if numbered else "can't tell which episode it is"
-        raise Ask("unclear", f"It looks like {s['title']}, but {app.name} {why}.", app=app.id, single=True)
+        raise Ask("unclear", f"It looks like {s['title']}, but {app.name} {why}.", app=app.id, single=True, show=s["id"])
     return out, quality
 
 

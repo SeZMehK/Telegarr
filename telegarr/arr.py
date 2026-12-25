@@ -53,6 +53,11 @@ class Arr:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.loads(r.read() or b"null")
 
+    def picture(self, path, most):
+        req = urllib.request.Request(f"{self.url}/api/v3/{path}", headers={"X-Api-Key": self.key})
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return r.read(most)
+
     def library(self):
         """All its movies or shows. That's slow to fetch, so it is kept for half a minute."""
         at, items = self.cached

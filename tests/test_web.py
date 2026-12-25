@@ -322,3 +322,75 @@ def test_tags_when_adding(ui):
     ui.run(steps)
     assert ui.radarr.added[0]["tags"] == [1, 2, 3] and ui.radarr.tags[2]["label"] == "malayalam"
     assert ui.sonarr.added[0]["tags"] == [] and len(ui.sonarr.tags) == 2
+
+
+JPEG = b"\xff\xd8\xff" + b"x" * 50
+
+
+def test_posters_from_the_library(ui):
+    ui.radarr.posters["1/poster-250.jpg"] = JPEG
+    ui.radarr.posters["2/poster-250.jpg"] = b"<script>alert(1)</script>"
+    forward(ui, ui.d, 11, "Known 2024.mkv")
+    forward(ui, ui.d, 12, "Has File (2020).mkv")
+    forward(ui, ui.d, 13, "Nope (2021).mkv")
+
+    async def steps(c):
+        s = await (await c.get("/api/state")).json()
+        assert (s["history"][0]["app_id"], s["history"][0]["title_id"]) == ("radarr", 1)
+        assert {a["id"]: a["poster"] for a in s["attention"]} == {12: {"app": "radarr", "id": 3}, 13: None}
+        for _ in range(2):
+            r = await c.get("/api/poster?app=radarr&id=1")
+            assert r.status == 200 and await r.read() == JPEG and r.content_type == "image/jpeg"
+            assert "max-age" in r.headers["Cache-Control"] and r.headers["X-Content-Type-Options"] == "nosniff"
+        assert ui.pictures == 1                                       # the second one came from memory
+        for wrong, status in (("app=radarr&id=2", 404), ("app=radarr&id=9", 404), ("app=radarr&id=../../x", 400),
+                              ("app=gone&id=1", 400), ("app=radarr", 400), ("app=radarr&new=77", 404)):
+            assert (await c.get("/api/poster?" + wrong)).status == status, wrong
+        c.session.cookie_jar.clear()
+        assert (await c.get("/api/poster?app=radarr&id=1")).status == 401
+    ui.run(steps)
+
+
+def test_posters_of_new_titles(ui, monkeypatch):
+    good = "https://image.tmdb.org/t/p/original/a.jpg"
+    asked = []
+
+    def images(url):
+        return [{"coverType": "fanart", "remoteUrl": good}, {"coverType": "poster", "remoteUrl": url}]
+    ui.radarr.web[0]["images"] = images(good)
+    ui.radarr.web += [{"tmdbId": 100 + i, "title": "Nope", "year": 1950 + i, "images": images(u)} for i, u in enumerate((
+        "http://image.tmdb.org/a.jpg", "https://127.0.0.1/a.jpg", "https://image.tmdb.org.evil.example/a.jpg",
+        "https://image.tmdb.org@evil.example/a.jpg", "file:///etc/passwd", "", None))]
+
+    async def steps(c):
+        def answer(req, timeout):
+            asked.append(req.full_url)
+            import io
+            return io.BytesIO(JPEG)
+        c.server.app[web.UI_KEY].posters.web.open = answer
+        found = await (await c.get("/api/lookup?app=radarr&q=nope")).json()
+        assert [x["poster"] for x in found] == [True] + [False] * 7 and "tmdb.org" not in json.dumps(found)
+        assert (await c.get("/api/poster?app=radarr&new=77")).status == 200
+        assert (await c.get("/api/poster?app=radarr&new=101")).status == 404
+    ui.run(steps)
+    assert asked == ["https://image.tmdb.org/t/p/w185/a.jpg"]
+
+
+def test_memory_for_posters_is_limited(monkeypatch):
+    from types import SimpleNamespace
+    from telegarr import posters
+    monkeypatch.setattr(posters, "KEEP", 200)
+    p = posters.Posters()
+    app = SimpleNamespace(url="x", picture=lambda path, most: JPEG)
+    for i in range(10):
+        assert p.get(app, i) == JPEG
+    assert len(p.held) == 3 and p.size == sum(map(len, p.held.values())) <= 200
+
+
+def test_older_imports_get_their_poster(ui):
+    old = {"how": "Exact name", "file": "x", "at": 1}
+    ui.d.state.d["history"] = [{"title": "Known (2024)", "app": "Radarr", "kind": "radarr", **old},
+                               {"title": "Real Show S01E05", "app": "Sonarr", "kind": "sonarr", **old},
+                               {"title": "Gone (1990)", "app": "Radarr", "kind": "radarr", **old}]
+    ui.d.fill_history()
+    assert [x.get("title_id") for x in ui.d.state.d["history"]] == [1, 5, None]

@@ -3,6 +3,7 @@ import asyncio
 import json
 import logging
 import shutil
+import re
 import time
 from collections import deque
 from contextlib import asynccontextmanager
@@ -130,6 +131,24 @@ class State:
         if str(mid) not in self.d["attention"]:      # otherwise its message will be updated later
             self.d["status"].pop(str(mid), None)
         self.save()
+
+
+def title_of(ids):
+    """The movie or show in {"movie": 1} or {"show": 1, "episodes": [2]}."""
+    return ids.get("movie") or ids.get("show")
+
+
+def poster_of(a):
+    """Whose poster goes with a waiting video, or None if we don't know what it is."""
+    m = a.get("match") or next(iter(a.get("options") or []), None)
+    if m:
+        return {"app": m["app"], "id": title_of(m["ids"])}
+    if a.get("show"):
+        return {"app": a["app"], "id": a["show"]}
+    f = a.get("found")
+    if f and (f.get("in_library") or f.get("poster")):
+        return {"app": f["app"], "id": f["in_library"]} if f["in_library"] else {"app": f["app"], "new": f["key"]}
+    return None
 
 
 def group_of(a):
@@ -418,6 +437,7 @@ class Drop:
     async def imported(self, job, app, label, how):
         log.info("Imported [%s]: %s", app.name, label)
         self.state.d["history"].insert(0, {"title": label, "app": app.name, "kind": app.kind, "how": how,
+                                           "app_id": app.id, "title_id": title_of(job.choice["ids"]),
                                            "file": job.stem + job.ext, "at": time.time()})
         # Earlier tries with the same file are settled too
         self.state.d["attention"] = {k: a for k, a in self.state.d["attention"].items()
@@ -497,7 +517,27 @@ class Drop:
 
     # ------------------------------------------------ titles that aren't listed yet
 
+    def fill_history(self):
+        """Imports from before 0.9.0 didn't note which title it was. Look it up by name, for the posters."""
+        for app in self.apps:
+            old = [x for x in self.state.d["history"] if "title_id" not in x and x["app"] == app.name]
+            if not old:
+                continue
+            if app.kind == "radarr":
+                known = {f"{m['title']} ({m['year']})": m["id"] for m in app.library()}
+            else:
+                known = {s["title"]: s["id"] for s in app.library()}
+            for x in old:
+                name = x["title"] if app.kind == "radarr" else re.sub(r" S\d+E\d+.*$", "", x["title"])
+                if name in known:
+                    x.update(app_id=app.id, title_id=known[name])
+
     async def watcher(self):
+        try:
+            await asyncio.to_thread(self.fill_history)
+            self.state.save()
+        except Exception as e:
+            log.info("Couldn't look up older imports: %s", e)
         while True:
             await asyncio.sleep(600)
             try:
@@ -728,13 +768,15 @@ class Drop:
         names = {a.id: a.name for a in self.apps}
 
         def show(job):
-            return job.view(names.get((job.choice or {}).get("app")))
+            c = job.choice
+            return {**job.view(names.get((c or {}).get("app"))),
+                    "poster": {"app": c["app"], "id": title_of(c["ids"])} if c else None}
         waiting = [{"id": int(k), "name": a["stem"] + a["ext"], "app": a["app"] if a["app"] in names else None,
                     "kind": a["kind"], "why": a["why"], "reason": a["reason"], "match": a.get("match"),
                     "options": a.get("options"), "new": a.get("new") or size_text(a["size"] or 0),
                     "downloaded": a["downloaded"], "at": a["at"], "busy": int(k) in self.busy,
                     "guess": guess_title(a["stem"]), "group": group_of(a),
-                    "watch": a.get("watch"), "found": a.get("found")}
+                    "watch": a.get("watch"), "found": a.get("found"), "poster": poster_of(a)}
                    for k, a in self.state.d["attention"].items()]
         return {"active": show(self.active) if self.active else None,
                 "queue": [{**show(j), "now": j.id in self.state.d["now"]} for j in self.pending + self.checking],
