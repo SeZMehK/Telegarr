@@ -1,5 +1,6 @@
 """Alerts to Discord and Home Assistant."""
 import asyncio
+import base64
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -24,6 +25,15 @@ def hook(monkeypatch):
         def log_message(self, *a):
             pass
 
+        def do_PATCH(self):
+            Hook.got.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            code, answer = Hook.answers.pop(0) if Hook.answers else (200, {"id": "123", "avatar": "a1b2", "token": "very-secret"})
+            data = json.dumps(answer).encode()
+            self.send_response(code)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
         def do_POST(self):
             Hook.got.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
             code = Hook.answers.pop(0) if Hook.answers else 204
@@ -37,6 +47,8 @@ def hook(monkeypatch):
     real = notify.post
     Hook.url = f"http://127.0.0.1:{server.server_port}/api/webhook/abc"
     monkeypatch.setattr(notify, "post", lambda s, url, e, look=None, poster=None: real(s, Hook.url if url == SECRET else url, e, look, poster))
+    give = notify.give_logo
+    monkeypatch.setattr(notify, "give_logo", lambda url: give(Hook.url if url == SECRET else url))
     yield Hook
     server.shutdown()
 
@@ -130,7 +142,8 @@ def test_settings(ui, hook):
         assert (await save(good)).status == 200
         shown = await (await c.get("/api/connect")).json()
         assert "secret" not in json.dumps(shown) and shown["discord"] == {
-            "on": True, "has_url": True, "triggers": ["attention"], "username": "Films", "avatar": "https://x.example/a.png"}
+            "on": True, "has_url": True, "triggers": ["attention"], "username": "Films", "avatar": "https://x.example/a.png",
+            "logo": False}
         assert (await save({**good, "username": "discord"})).status == 400
         assert (await save({**good, "url": ""})).status == 200                    # an empty box keeps the saved address
         assert json.loads(web.CONFIG.read_text())["connect"]["discord"]["url"] == SECRET
@@ -187,4 +200,38 @@ def test_an_alert_comes_even_without_its_poster(hook, monkeypatch):
     hook.answers[:] = [400]
     asyncio.run(Notifier({}).send("discord", SECRET, event(), None, lambda: POSTER))
     assert "thumbnail" in hook.got[0]["embeds"][0] and "thumbnail" not in hook.got[1]["embeds"][0]
+    hook.got.clear()
+
+
+def test_logo(ui, hook):
+    icon = "https://cdn.discordapp.com/avatars/123/a1b2.png"
+    off = {"on": False, "url": "", "triggers": []}
+    mine = {"on": True, "url": SECRET, "triggers": ["attention"], "username": "Telegarr", "avatar": ""}
+
+    async def steps(c):
+        async def send(path, **data):
+            r = await c.post("/api/connect" + path, json=data, headers=H)
+            return r.status, await r.json()
+
+        def saved():
+            return ui.cfg["connect"]["discord"]
+        assert (await send("/logo"))[0] == 400                                 # no webhook yet
+        await send("", discord=mine, homeassistant=off, link="")
+        await send("/test", service="discord", **mine)
+        assert "icon_url" not in hook.got[-1]["embeds"][0]["author"]
+        for answer in ((404, {}), (200, {}), (200, []), (200, {"id": "1", "avatar": None}), (200, {"id": "../x", "avatar": "a"})):
+            hook.answers[:] = [answer]
+            assert (await send("/logo"))[0] == 400
+        status, out = await send("/logo")
+        assert status == 200 and "secret" not in json.dumps(out)
+        kind, data = hook.got[-1]["avatar"].split(",")
+        assert kind == "data:image/png;base64" and base64.b64decode(data) == notify.LOGO.read_bytes()
+        assert saved()["icon"] == icon and saved()["url"] == SECRET
+        assert (await (await c.get("/api/connect")).json())["discord"]["logo"] is True
+        await send("", discord={**mine, "url": ""}, homeassistant=off, link="")        # stays after saving
+        await send("/test", service="discord", **{**mine, "url": ""})
+        assert hook.got[-1]["embeds"][0]["author"] == {"name": "Telegarr", "icon_url": icon}
+        await send("", discord={**mine, "url": SECRET + "2"}, homeassistant=off, link="")
+        assert "icon" not in saved()                                           # another webhook, another picture
+    ui.run(steps)
     hook.got.clear()

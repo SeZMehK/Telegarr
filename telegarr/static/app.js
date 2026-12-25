@@ -497,14 +497,14 @@ function tick(label, on) {
   return [i, h("label", {class: "check"}, i, label)];
 }
 
-function tester(run) {
+function tester(run, label = "Test", busy = "Testing…") {
   const result = h("span", {role: "status"});
   const row = h("div", {class: "acts middle"}, h("button", {type: "button", onclick: async (e) => {
-    const b = e.currentTarget; b.disabled = true; result.className = "soft"; result.textContent = "Testing…";
+    const b = e.currentTarget; b.disabled = true; result.className = "soft"; result.textContent = busy;
     try { result.textContent = (await run()).message; result.className = "good"; }
     catch (err) { result.textContent = err.message; result.className = "bad"; }
     b.disabled = false;
-  }}, "Test"), result);
+  }}, label), result);
   return row;
 }
 
@@ -635,7 +635,9 @@ async function connect() {
     const when = h("fieldset", {}, h("legend", {}, "Tell me about"), picks.map((p) => p[2]));
     const [user, userL] = field("Name to post as", c.username || "", {maxlength: "80", placeholder: "Leave empty to use the webhook's own name"});
     const [avatar, avatarL] = field("Avatar", c.avatar || "", {inputmode: "url", placeholder: "Web address of a picture, or empty for the webhook's own"});
-    const look = id === "discord" && h("div", {class: "grid"}, userL, avatarL);
+    const look = id === "discord" && h("div", {class: "stackish"}, h("div", {class: "grid"}, userL, avatarL),
+      c.has_url && tester(() => api("connect/logo", {}), c.logo ? "Set the logo again" : "Use the Telegarr logo", "Sending the logo…"),
+      c.has_url && h("p", {class: "soft"}, "This makes the logo the webhook's own picture in Discord. If another app posts through the same webhook, its messages get it too."));
     const values = forms[id] = () => ({on: on.checked, url: url.value, triggers: picks.filter((p) => p[1].checked).map((p) => p[0]),
       ...(look && {username: user.value, avatar: avatar.value})});
     const test = tester(() => api("connect/test", {service: id, ...values(), link: link.value}));
