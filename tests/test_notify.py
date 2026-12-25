@@ -2,8 +2,6 @@
 import asyncio
 import json
 import threading
-from email import policy
-from email.parser import BytesParser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -27,16 +25,7 @@ def hook(monkeypatch):
             pass
 
         def do_POST(self):
-            data, form = self.rfile.read(int(self.headers["Content-Length"])), self.headers["Content-Type"]
-            files = {}
-            if form.startswith("multipart/"):                     # read it with Python's own reader
-                parts = BytesParser(policy=policy.default).parsebytes(b"Content-Type: " + form.encode() + b"\r\n\r\n" + data)
-                for part in parts.iter_parts():
-                    if part.get_filename():
-                        files[part.get_filename()] = part.get_content()
-                    else:
-                        data = part.get_payload(decode=True)
-            Hook.got.append({**json.loads(data), **({"files": files} if files else {})})
+            Hook.got.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
             code = Hook.answers.pop(0) if Hook.answers else 204
             self.send_response(code)
             if code == 302:
@@ -47,7 +36,7 @@ def hook(monkeypatch):
     threading.Thread(target=server.serve_forever, daemon=True).start()
     real = notify.post
     Hook.url = f"http://127.0.0.1:{server.server_port}/api/webhook/abc"
-    monkeypatch.setattr(notify, "post", lambda s, url, e, look=None, image=None: real(s, Hook.url if url == SECRET else url, e, look, image))
+    monkeypatch.setattr(notify, "post", lambda s, url, e, look=None, poster=None: real(s, Hook.url if url == SECRET else url, e, look, poster))
     yield Hook
     server.shutdown()
 
@@ -154,11 +143,14 @@ def test_settings(ui, hook):
     ui.run(steps)
 
 
-JPEG = b"\xff\xd8\xff" + b"picture\r\n--" * 9
+POSTER = "https://image.tmdb.org/t/p/original/a.jpg"
 
 
-def test_discord_gets_the_poster(ui, hook):
-    ui.radarr.posters.update({"1/poster-250.jpg": JPEG, "3/poster-250.jpg": JPEG})
+def test_what_a_phone_shows(ui, hook):
+    """A phone shows the message's own text. With a file attached it would only say "Sent an image"."""
+    hook.got.clear()
+    ui.radarr.movies[0]["images"] = ui.radarr.movies[2]["images"] = [{"coverType": "poster", "remoteUrl": POSTER}]
+    ui.sonarr.series[0]["images"] = [{"coverType": "poster", "remoteUrl": "http://sonarr.local/a.jpg"}]
     both = list(notify.TRIGGERS)
     ui.d.notifier = Notifier({"connect": {"discord": {"on": True, "url": SECRET, "triggers": both},
                                           "homeassistant": {"on": True, "url": hook.url, "triggers": both}}})
@@ -170,23 +162,29 @@ def test_discord_gets_the_poster(ui, hook):
         while ui.d.queued or ui.d.notifier.tasks:
             await real_sleep(0.01)
         worker.cancel()
-    put(ui, "Known 2024.mkv", "Has File (2020).mkv", "Nope (2021).mkv")
+    put(ui, "Known 2024.mkv", "Has File (2020).mkv", "Nope (2021).mkv", "NoYear.mkv", "Real Show S01E09.mkv")
     asyncio.run(go())
-    sent = {m["embeds"][0]["title"]: m for m in hook.got if "embeds" in m}
-    for title in ("Imported", "You already have this"):
-        assert sent[title]["embeds"][0]["thumbnail"] == {"url": "attachment://poster.jpeg"}
-        assert sent[title]["files"] == {"poster.jpeg": JPEG}
-    assert "thumbnail" not in sent["Not in your library"]["embeds"][0]             # nobody knows what it is
-    assert len([m for m in hook.got if "event" in m and "files" not in m]) == 3    # Home Assistant: as before
+    sent = {m["content"]: m["embeds"][0] for m in hook.got if "embeds" in m}
+    assert sorted(sent) == [
+        "Imported: Known (2024)",
+        "NoYear: The name isn't recognised, and there's no year in it to go by.",
+        "Nope isn't in Radarr yet.",
+        "You already have Has File (2020). Telegarr never replaces a file by itself.",
+        "You already have Real Show S01E09. Telegarr never replaces a file by itself."]
+    small = {"url": "https://image.tmdb.org/t/p/w185/a.jpg"}
+    assert {k[:20]: e.get("thumbnail") for k, e in sent.items()} == {
+        "Imported: Known (202": small, "NoYear: The name isn": None, "Nope isn't in Radarr": None,
+        "You already have Has": small, "You already have Rea": None}      # not an address on your own network
+    home = [m for m in hook.got if "event" in m]
+    assert len(home) == 5 and all("short" not in m and "poster" not in m for m in home)
+    hook.got.clear()
 
 
 def test_an_alert_comes_even_without_its_poster(hook, monkeypatch):
     real = asyncio.sleep
     monkeypatch.setattr(notify.asyncio, "sleep", lambda s: real(0))
     hook.got.clear()
-    hook.answers[:] = [413]
-    asyncio.run(Notifier({}).send("discord", SECRET, event(), None, lambda: JPEG))
-    assert "files" in hook.got[0] and "files" not in hook.got[1] and "thumbnail" not in hook.got[1]["embeds"][0]
-    asyncio.run(Notifier({}).send("discord", SECRET, event(), None, lambda: None))
-    assert "files" not in hook.got[2]
+    hook.answers[:] = [400]
+    asyncio.run(Notifier({}).send("discord", SECRET, event(), None, lambda: POSTER))
+    assert "thumbnail" in hook.got[0]["embeds"][0] and "thumbnail" not in hook.got[1]["embeds"][0]
     hook.got.clear()

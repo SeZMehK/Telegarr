@@ -19,7 +19,7 @@ from .logs import Logs
 from .matching import (MOVIE, check, describe, guess_title, name_key, norm, parse, pick_episodes, refuse_replacing,
                        show_name, size_text)
 from .names import is_episode, strip_tags, target_name
-from .posters import Posters
+from .posters import Posters, remote_poster
 from .notify import Notifier
 from .storage import move_video, storage_ready, tidy
 from .telegram import NotReady, find_channel, make_client
@@ -178,13 +178,20 @@ class Drop:
         return app
 
     def picture(self, of, found=None):
-        """The poster for an alert: a function that fetches it later, away from the queue. None = no poster."""
+        """The poster for an alert: a function that finds its public address later, away from the queue.
+        None = no poster."""
         app = of and next((a for a in self.apps if a.id == of["app"]), None)
         if not app:
             return None
-        if of.get("id"):
-            return lambda: self.posters.get(app, of["id"])
-        return lambda: self.posters.get(app, url=found["poster"])
+
+        def find():
+            try:
+                kind = "movie" if app.kind == "radarr" else "series"
+                return remote_poster(app.call("GET", f"{kind}/{of['id']}", timeout=20)) if of.get("id") else found["poster"]
+            except (OSError, ValueError) as e:
+                log.info("No poster for an alert: %s", e)
+                return None
+        return find
 
     async def say(self, mid, text):
         """Post or update the one status message for this video."""
@@ -448,7 +455,7 @@ class Drop:
         note = "" if how == "Exact name" else f" ({how[0].lower()}{how[1:]})"
         await self.say(job.id, f"Imported: {label}{note}")
         self.notifier.event("imported", "Imported", label, how, app.name,
-                            self.picture({"app": app.id, "id": title_of(job.choice["ids"])}))
+                            self.picture({"app": app.id, "id": title_of(job.choice["ids"])}), f"Imported: {label}")
 
     def downloaded(self, stem, ext, size):
         """Is the video already in one of our folders, from an earlier try?"""
@@ -482,10 +489,12 @@ class Drop:
         await self.say(job.id, f"Needs attention: {job.stem}\n{why}")
         if any(time.time() - a["at"] < 24 * 3600 for a in others):
             return                                   # one alert for the show is enough
+        about = guess_title(job.stem)
+        short = str(why) if about.lower() in str(why).lower() else f"{about}: {why}"
         title = "Download failed" if failed else {"have": "You already have this", "missing": "Not in your library",
                                                   "where": "Where should this go?"}.get(ask and ask.reason, "Needs attention")
         self.notifier.event("failed" if failed else "attention", title, job.stem + job.ext, str(why),
-                            app.name if app else KINDS[kind], self.picture(poster_of(entry), entry.get("found")))
+                            app.name if app else KINDS[kind], self.picture(poster_of(entry), entry.get("found")), short)
 
     async def worker(self):
         while True:
