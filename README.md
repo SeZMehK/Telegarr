@@ -5,13 +5,13 @@
 <img src="docs/banner-dark.jpg" alt="Telegarr: videos in a box marked Telegram, with arrows to Radarr and Sonarr">
 </picture>
 
-Forward a video to your private Telegram channel. Telegarr downloads it, works out what it is, and imports it
-into Radarr or Sonarr.
+**Found a movie or episode on Telegram? Forward it to your own private channel.** Telegarr downloads it, works out
+what it is, and imports it into Radarr or Sonarr.
 
 **New here?** Start with [install and first setup](docs/INSTALL.md). You need a Radarr or Sonarr, a private
 channel, and a folder they can all reach.
 
-**What it doesn't do:** Telegarr only takes what **you** forward to **one private channel you created**. It doesn't
+**You do the finding.** Telegarr only takes what **you** forward to **one private channel you created**. It doesn't
 search Telegram, index channels, or read your other chats. Use it for videos you have the right to download.
 
 [![Tests](https://github.com/SeZMehK/Telegarr/actions/workflows/test.yml/badge.svg)](https://github.com/SeZMehK/Telegarr/actions/workflows/test.yml)
@@ -70,7 +70,7 @@ If you know Radarr and Sonarr, you know your way around:
 
 | In Radarr / Sonarr | In Telegarr |
 |---|---|
-| Indexers and searching | You forward a video. That's the search |
+| Indexers and searching | You find a video on Telegram and forward it |
 | Download client | Built in, with a queue, pause and resume, and download hours. A lost connection or a restart doesn't start over |
 | Matching a release | Reads the file name, forgives small spelling differences, and handles anime without a season |
 | Several copies of an app | Works with all of your Radarrs and Sonarrs, and finds the one that has the title |
