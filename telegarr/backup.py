@@ -74,8 +74,6 @@ def read_connect(c):
             look = {f: text(s.get(f, d), "alerts") for f, d in (("username", "Telegarr"), ("avatar", ""))}
             need(not notify.look_problem(**look), "alerts")
             out[k].update(look)
-            if re.fullmatch(r"https://cdn\.discordapp\.com/avatars/\d+/\w+\.png", str(s.get("icon"))):
-                out[k]["icon"] = s["icon"]
     return out
 
 

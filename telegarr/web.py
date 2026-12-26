@@ -105,7 +105,6 @@ class UI:
                 web.post("/api/apps/delete", self.delete_app),
                 web.get("/api/connect", self.connect), web.post("/api/connect", self.save_connect),
                 web.post("/api/connect/test", self.test_connect),
-                web.post("/api/connect/logo", self.logo),
                 web.get("/api/telegram", self.telegram), web.post("/api/telegram/start", self.telegram_start),
                 web.post("/api/telegram/cancel", self.telegram_cancel),
                 web.post("/api/telegram/finish", self.telegram_finish),
@@ -509,7 +508,7 @@ class UI:
             out[k] = {"on": bool(s.get("on")), "has_url": bool(s.get("url")),      # the address never leaves
                       "triggers": s.get("triggers", notify.DEFAULT_TRIGGERS)}
         d = saved.get("discord") or {}
-        out["discord"].update(username=d.get("username", "Telegarr"), avatar=d.get("avatar", ""), logo=bool(d.get("icon")))
+        out["discord"].update(username=d.get("username", "Telegarr"), avatar=d.get("avatar", ""))
         return web.json_response(out)
 
     @staticmethod
@@ -548,10 +547,7 @@ class UI:
         event = {"event": "attention", "title": "Test from Telegarr", "video": "Example Movie (2024).mkv",
                  "message": "If you can read this, alerts work.", "app": "Radarr", "link": f"{link}/#attention" if link else ""}
         name = notify.SERVICES[service][0]
-        look = None
-        if service == "discord":
-            saved = (self.cfg.get("connect") or {}).get("discord") or {}
-            look = {**self.look(b), "icon": saved.get("icon", "")}
+        look = self.look(b) if service == "discord" else None
         try:
             await asyncio.to_thread(notify.post, service, url, event, look)
         except OSError as e:
@@ -569,30 +565,11 @@ class UI:
             url = self.webhook(k, s) if s.get("on") is True or typed else old.get("url", "")
             new[k] = {"on": s.get("on") is True, "url": url, "triggers": triggers}
         new["discord"].update(self.look(b["discord"]))
-        old = (self.cfg.get("connect") or {}).get("discord") or {}
-        if old.get("icon") and old["url"] == new["discord"]["url"]:
-            new["discord"]["icon"] = old["icon"]             # the logo belongs to that webhook
         cfg = {**self.cfg, "connect": new, "link": self.link(b.get("link"))}
         write_private(CONFIG, cfg)
         self.cfg.update(cfg)
         log.info("Alert settings saved in the web UI")
         return web.json_response({"ok": True})
-
-    async def logo(self, request):
-        """Put Telegarr's logo on the saved Discord webhook."""
-        url = self.webhook("discord", {})
-        try:
-            icon = await asyncio.to_thread(notify.give_logo, url)
-        except OSError as e:
-            raise Refused(f"Discord: {e}.") from e
-        saved = self.cfg.get("connect") or {}
-        if (saved.get("discord") or {}).get("url") != url:
-            raise Refused("The webhook was changed meanwhile. Try again.")
-        cfg = {**self.cfg, "connect": {**saved, "discord": {**saved["discord"], "icon": icon}}}
-        write_private(CONFIG, cfg)
-        self.cfg.update(cfg)
-        log.info("Telegarr's logo is on the Discord webhook now")
-        return web.json_response({"message": "Done. Your alerts have the logo from now on."})
 
     # ---------------- system
 

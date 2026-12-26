@@ -1,12 +1,10 @@
 """Alerts: Discord and Home Assistant webhooks."""
 import asyncio
-import base64
 import json
 import logging
 import re
 import urllib.error
 import urllib.request
-from pathlib import Path
 
 from . import __version__
 
@@ -18,7 +16,8 @@ SERVICES = {
 }
 COLORS = {"attention": 0xF4BD55, "failed": 0xE5634D, "imported": 0x4DF0B4}
 TRIES = 3
-LOGO = Path(__file__).parent / "static" / "avatar.png"
+# Discord fetches it by itself, so it has to be a public address
+LOGO = "https://raw.githubusercontent.com/SeZMehK/Telegarr/main/telegarr/static/avatar.png"
 
 log = logging.getLogger("telegarr")
 
@@ -46,13 +45,10 @@ def payload(service, event, look=None, poster=None):
     poster: its public address. Never attach a picture: phones then only say "Sent an image"."""
     if service == "homeassistant":
         return {k: v for k, v in event.items() if k != "short"}
-    embed = {"author": {"name": "Telegarr"}, "title": event["title"][:256], "color": COLORS[event["event"]],
+    embed = {"author": {"name": "Telegarr", "icon_url": LOGO}, "title": event["title"][:256], "color": COLORS[event["event"]],
              "description": plain(event["video"])[:1000]}
     if event["event"] == "imported" and event["message"]:
         embed["description"] += "\n\n" + plain(event["message"])[:200]      # how it was matched
-    icon = (look or {}).get("icon") or (look or {}).get("avatar")
-    if icon:
-        embed["author"]["icon_url"] = icon
     if poster:
         embed["thumbnail"] = {"url": poster}
     if event["link"]:
@@ -79,14 +75,14 @@ def look_problem(username, avatar):
     return None
 
 
-def call(url, data, method="POST"):
+def call(url, data):
     """One request to a webhook. Raises OSError with a message that never contains the address."""
     request = urllib.request.Request(url, json.dumps(data).encode(), {
         "Content-Type": "application/json",
-        "User-Agent": f"Telegarr (https://github.com/SeZMehK/Telegarr, {__version__})"}, method=method)
+        "User-Agent": f"Telegarr (https://github.com/SeZMehK/Telegarr, {__version__})"})
     try:
         with opener.open(request, timeout=20) as r:
-            return r.read(100_000)
+            r.read()
     except urllib.error.HTTPError as e:
         reason = {400: "it refused the message. Check the name and avatar", 401: "the webhook was refused", 404: "that webhook doesn't exist any more",
                   429: "too many messages at once"}.get(e.code, "it answered with an error")
@@ -98,20 +94,6 @@ def call(url, data, method="POST"):
 def post(service, url, event, look=None, poster=None):
     """One try. Raises OSError."""
     call(url, payload(service, event, look, poster))
-
-
-def give_logo(url):
-    """Make Telegarr's logo the picture of a Discord webhook. Discord then hosts it, which is the only way to
-    show it beside our name: it needs a public address. Returns that address."""
-    picture = base64.b64encode(LOGO.read_bytes()).decode()
-    try:
-        hook = json.loads(call(url, {"avatar": "data:image/png;base64," + picture}, "PATCH"))
-        number, avatar = str(hook["id"]), hook["avatar"] or ""
-    except (ValueError, KeyError, TypeError):
-        raise OSError("its answer made no sense") from None
-    if not re.fullmatch(r"\d+", number) or not re.fullmatch(r"\w+", avatar):
-        raise OSError("its answer made no sense")
-    return f"https://cdn.discordapp.com/avatars/{number}/{avatar}.png"
 
 
 class Notifier:
