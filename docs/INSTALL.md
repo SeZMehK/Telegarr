@@ -1,0 +1,71 @@
+# Install and first setup
+
+## Before you start
+
+- Radarr (v3 API) and/or Sonarr (v3 API). You can use several of each
+- A folder that both Telegarr and Radarr/Sonarr can read and write
+- A **private channel** in Telegram, created by you, with no other admins. Telegarr can make one for you.
+  A group won't work.
+- Your own `api_id` and `api_hash` from [my.telegram.org](https://my.telegram.org), under
+  **API development tools**
+
+## Proxmox
+
+In the Proxmox host shell. Change the two paths to match your media share:
+
+```bash
+MOUNT_HOST=/mnt/media MOUNT_CT=/mnt/media bash -c "$(wget -qO- https://raw.githubusercontent.com/SeZMehK/Telegarr/main/proxmox/create-lxc.sh)"
+```
+
+- `MOUNT_HOST` is the share as mounted on the Proxmox host
+- `MOUNT_CT` is where the container sees it. Using the same path as your Radarr and Sonarr containers is easiest
+
+This creates an unprivileged Debian 13 container (1 core, 512 MB RAM, 8 GB disk). It doesn't change any
+other guest. To read the script first, or to see its other options, open
+[create-lxc.sh](../proxmox/create-lxc.sh). If only a certain group can write to your share, add
+`SHARE_GID=` with that group's ID as seen inside the container.
+
+Then choose a username and password for the web UI, with the ID it prints:
+
+```bash
+pct exec <ID> -- telegarr password
+```
+
+The container's console in Proxmox opens without a login and shows Telegarr's address.
+[SECURITY.md](../SECURITY.md) says how to change that.
+
+## Any Debian 12 or 13 machine
+
+As root:
+
+```bash
+apt install git
+git clone https://github.com/SeZMehK/Telegarr.git /opt/telegarr/src
+bash /opt/telegarr/src/install.sh
+telegarr password
+```
+
+## First setup
+
+1. **Sign in.** Open the address it shows, such as `http://192.0.2.10:8990`. On a phone, use **Add to Home screen**.
+2. **Telegram.** Under **Settings > Telegram**, enter your `api_id` and `api_hash`, scan the QR code with your
+   phone, and pick your channel or let Telegarr make one.
+3. **Apps.** Under **Settings > Apps**, add your Radarr and Sonarr. Their API key is under
+   **Settings > General** in each. Give Telegarr its own download folder, not one of your library folders.
+4. **Try it.** Forward a video to your channel, and watch it under **Activity**.
+
+Videos already in the channel before the first start are ignored. To do it all in the terminal, run
+`telegarr setup` instead.
+
+Keep the web UI on your own network: see [SECURITY.md](../SECURITY.md). To use another port, set `web_port` in
+`/var/lib/telegarr/config.json`, then run `systemctl restart telegarr`.
+
+## Updating
+
+```bash
+update
+```
+
+Run it in the container. `update --check` only looks, and `update v0.13.0` installs a certain version.
+
+[Back to the README](../README.md)
