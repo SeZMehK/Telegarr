@@ -37,7 +37,8 @@ See the [latest release](https://github.com/SeZMehK/Telegarr/releases/latest), o
 
 ## Install in one line
 
-**Proxmox VE**, in the host's shell. It creates a small Debian container. Change the two paths to your media share:
+**Proxmox VE**, in the host's shell. It creates a small Debian container. Change the two paths to your media share
+([all options](#container-options)):
 
 ```bash
 MOUNT_HOST=/mnt/media MOUNT_CT=/mnt/media bash -c "$(wget -qO- https://raw.githubusercontent.com/SeZMehK/Telegarr/main/proxmox/create-lxc.sh)"
@@ -53,9 +54,43 @@ Then run `telegarr password` (on Proxmox: `pct exec <ID> -- telegarr password`),
 
 | Platform | Install |
 |---|---|
-| **Proxmox VE** | The first line above ([options](docs/INSTALL.md#proxmox)) |
+| **Proxmox VE** | The first line above ([options](#container-options), [steps](docs/INSTALL.md#proxmox)) |
 | **Debian 12 or 13** | The second line above ([steps](docs/INSTALL.md#any-debian-12-or-13-machine)) |
 | **Phone** | Nothing to install: open the web UI and use **Add to Home screen** |
+
+### Container options
+
+Put any of these in front of the Proxmox line, like the two paths:
+
+| Option | Default | What it's for |
+|---|---|---|
+| `MOUNT_HOST` | **Required** | Your media share, as mounted on the Proxmox host |
+| `MOUNT_CT` | **Required** | Where the container sees that share. Use the same path as in your Radarr and Sonarr containers |
+| `CTID` | Next free ID | The container's ID |
+| `CT_NAME` | `telegarr` | The container's name |
+| `STORAGE` | `local-lvm` | Proxmox storage for the container's disk |
+| `TEMPLATE_STORAGE` | `local` | Proxmox storage for the Debian template |
+| `BRIDGE` | `vmbr0` | Network bridge |
+| `SHARE_GID` | None | If only a certain group can write to your share: that group's ID, as seen inside the container |
+| `REPO` | `SeZMehK/Telegarr` | Where to install from, if you use your own fork |
+
+For example, with your own ID and storage:
+
+```bash
+CTID=120 STORAGE=local-zfs MOUNT_HOST=/mnt/media MOUNT_CT=/mnt/media bash -c "$(wget -qO- https://raw.githubusercontent.com/SeZMehK/Telegarr/main/proxmox/create-lxc.sh)"
+```
+
+**What the container gets:**
+
+| | |
+|---|---|
+| System | Debian 13, unprivileged, with nesting on |
+| Processor and memory | 1 core, 512 MB RAM, 512 MB swap |
+| Disk | 8 GB. Videos go to your share, not here |
+| Network | An address from your router (DHCP). Web UI on port 8990 |
+| Start at boot | On |
+
+You can change these afterwards in Proxmox, under the container's **Resources**, **Network** and **Options**.
 
 ## A quick look
 
