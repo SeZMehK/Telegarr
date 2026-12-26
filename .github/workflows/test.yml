@@ -22,4 +22,4 @@ jobs:
       - run: pip install -r requirements.txt pytest pyflakes
       - run: python -m pyflakes telegarr tests
       - run: python -m pytest -q
-      - run: shellcheck install.sh tools/telegarr tools/update.sh proxmox/create-lxc.sh
+      - run: shellcheck install.sh tools/telegarr tools/update.sh tools/console.sh proxmox/create-lxc.sh

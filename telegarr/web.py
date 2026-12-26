@@ -14,7 +14,7 @@ from telethon import utils
 
 from . import __version__, backup, notify
 from .arr import KINDS, Arr, Ask, Attention, app_sees_folder, check_app, ep_label
-from .auth import SESSION_DAYS, Sessions, check_password
+from .auth import SESSION_DAYS, Sessions, check_password, same_username
 from .config import CONFIG, app_list, set_apps, write_private
 from .importing import NotReady, add_title, choices, episodes_after_adding, lookup
 from .matching import parse, pick_episodes, search
@@ -132,20 +132,25 @@ class UI:
 
     # ---------------- sign-in
 
-    async def wrong_password(self, request, password):
-        """The answer to send when the password is wrong, or None when it is right."""
+    async def wrong_password(self, request, password, username=None):
+        """The answer to send when the password or username is wrong, or None when they are right."""
         address = request.remote or "?"
         async with self.login_lock:
             if self.sessions.blocked(address):
-                return bad("Too many wrong passwords. Wait 15 minutes and try again.", 429)
-            if not await asyncio.to_thread(check_password, str(password)[:1000], self.cfg["web_password"]):
+                return bad("Too many wrong tries. Wait 15 minutes and try again.", 429)
+            right = await asyncio.to_thread(check_password, str(password)[:1000], self.cfg["web_password"])
+            if username is not None:                 # checked last, so the time it takes doesn't tell which was wrong
+                right = same_username(str(username)[:200], self.cfg) and right
+            if not right:
                 self.sessions.failed(address)
-                log.warning("Web UI: wrong password from %s", address)
-                return bad("Wrong password.", 403)
+                what = "password" if username is None else "username or password"
+                log.warning("Web UI: wrong %s from %s", what, address)
+                return bad(f"Wrong {what}.", 403)
         return None
 
     async def login(self, request):
-        wrong = await self.wrong_password(request, (await body(request))["password"])
+        b = await body(request)
+        wrong = await self.wrong_password(request, b["password"], b["username"])
         if wrong:
             return wrong
         response = web.json_response({"ok": True})

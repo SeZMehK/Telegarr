@@ -45,6 +45,7 @@ fi
 install -m 755 "$SRC/tools/update.sh" /usr/bin/.telegarr-update.new
 mv -f /usr/bin/.telegarr-update.new /usr/bin/telegarr-update
 systemctl daemon-reload
+bash "$SRC/tools/console.sh" || echo "Couldn't set up the Proxmox console. Telegarr itself is fine." >&2
 echo "$NEW" > "$APP/.installed_version"
 
 if systemctl is-enabled --quiet telegarr 2>/dev/null; then
@@ -52,6 +53,6 @@ if systemctl is-enabled --quiet telegarr 2>/dev/null; then
   echo "Telegarr $OLD -> $NEW, restarted."
 else
   echo "Telegarr $NEW installed. Next, choose one:"
-  echo "  telegarr password   set a password, then do the rest in the web UI"
+  echo "  telegarr password   set a username and password, then do the rest in the web UI"
   echo "  telegarr setup      do everything here in the terminal"
 fi

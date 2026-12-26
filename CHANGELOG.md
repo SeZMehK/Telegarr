@@ -2,6 +2,12 @@
 
 Version format: MAJOR.MINOR.PATCH. Every update gets a new number.
 
+## 0.14.0 — 2026-12-26
+- **Username:** the web UI asks for a username and a password. **After this update your username is `admin`.**
+  Run `telegarr password` to choose another one. You can keep your password by pressing Enter
+- **Proxmox console:** it opens signed in, unless you gave the container's root account a password. It shows
+  Telegarr's version, address and commands. `telegarr about` shows the same
+
 ## 0.13.0 — 2026-12-26
 - **Two themes:** Midgar is the dark look you know, and Lifestream is a new light one. Choose under
   Settings > General

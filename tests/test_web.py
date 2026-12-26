@@ -55,8 +55,8 @@ def test_requests_from_other_sites_are_refused(ui):
 def test_wrong_passwords_are_limited(ui):
     async def steps(c):
         for _ in range(auth.MAX_FAILURES):
-            assert (await c.post("/api/login", json={"password": "nope"}, headers=H)).status == 403
-        assert (await c.post("/api/login", json={"password": PASSWORD}, headers=H)).status == 429
+            assert (await c.post("/api/login", json={"username": "admin", "password": "nope"}, headers=H)).status == 403
+        assert (await c.post("/api/login", json={"username": "admin", "password": PASSWORD}, headers=H)).status == 429
     ui.run(steps, sign_in=False)
 
 
@@ -278,11 +278,31 @@ def test_latest_version_says_why(monkeypatch):
 
 def test_choosing_a_password(monkeypatch, tmp_path):
     monkeypatch.setattr(auth, "SESSIONS", tmp_path / "s.json")
-    answers = iter(["short", PASSWORD, "different", PASSWORD, PASSWORD])
+    answers = iter(["", "short", PASSWORD, "different", PASSWORD, PASSWORD, ""])
     monkeypatch.setattr(setup.getpass, "getpass", lambda _: next(answers))
+    names = iter(["", "two words", "Sam"])
+    monkeypatch.setattr("builtins.input", lambda _: next(names))
     cfg = {}
-    setup.ask_password(cfg)
-    assert check_password(PASSWORD, cfg["web_password"])
+    setup.ask_sign_in(cfg)
+    assert check_password(PASSWORD, cfg["web_password"]) and cfg["web_username"] == "admin"
+    before = cfg["web_password"]
+    setup.ask_sign_in(cfg)                                             # a new name, and the same password
+    assert cfg == {"web_password": before, "web_username": "Sam"} and auth.same_username(" sam", cfg)
+
+
+def test_username(ui):
+    async def steps(c):
+        async def enter(**b):
+            r = await c.post("/api/login", json=b, headers=H)
+            return r.status, (await r.json()).get("error")
+        wrong = (403, "Wrong username or password.")
+        assert await enter(username="sam", password=PASSWORD) == wrong and await enter(username="admin", password="x") == wrong
+        assert (await enter(password=PASSWORD))[0] == 400
+        assert (await enter(username="admin", password=PASSWORD))[0] == 200      # from before there were usernames
+        ui.cfg["web_username"] = "Zoe"
+        assert await enter(username="admin", password=PASSWORD) == wrong
+        assert (await enter(username="zoe", password=PASSWORD))[0] == 200
+    ui.run(steps, sign_in=False)
 
 
 def test_off_without_a_password(ui):

@@ -1,9 +1,34 @@
 #!/usr/bin/env bash
-# telegarr setup | password | signin | status | logs | update [version|--check] | version
+# telegarr about | setup | password | signin | status | logs | update [version|--check] | version
 set -euo pipefail
 export LC_ALL=C.UTF-8
 
+about() {
+  local ip=""
+  for _ in $(seq 20); do                             # right after a start there's no address for a moment
+    ip="$(hostname -I | awk '{print $1}')"
+    [ -z "$ip" ] || break
+    sleep 0.5
+  done
+  echo "Telegarr $(cat /opt/telegarr/.installed_version), from https://github.com/SeZMehK/Telegarr"
+  /opt/telegarr/venv/bin/python -I - "${ip:-<no address yet>}" /var/lib/telegarr/config.json <<'PY'
+import json, sys
+try:
+    cfg = json.load(open(sys.argv[2], encoding="utf-8"))
+except (OSError, ValueError):
+    cfg = {}
+if cfg.get("web_password"):
+    print(f"\n  Web UI:    http://{sys.argv[1]}:{cfg.get('web_port', 8990)}  (username: {cfg.get('web_username', 'admin')})")
+else:
+    print(f"\n  Address:   {sys.argv[1]}\n  Web UI:    off. Turn it on with: telegarr password")
+print("  Commands:  telegarr status, telegarr logs, telegarr password, update\n")
+PY
+}
+
 case "${1:-}" in
+  about)
+    [ "$(id -u)" = 0 ] || { echo "Run this as root." >&2; exit 1; }
+    about ;;
   setup)
     [ "$(id -u)" = 0 ] || { echo "Run this as root." >&2; exit 1; }
     systemctl stop telegarr 2>/dev/null || true      # only one program can use the Telegram login
@@ -12,7 +37,7 @@ case "${1:-}" in
       systemctl enable --quiet telegarr
       systemctl start telegarr
       echo "Telegarr is running. Check it with: telegarr status"
-      echo "Web UI, if you turned it on: http://$(hostname -I | awk '{print $1}'):8990"
+      about
     else
       echo "Setup didn't finish, and Telegarr is stopped. Run 'telegarr setup' again." >&2
       exit 1
@@ -23,7 +48,7 @@ case "${1:-}" in
     runuser -u telegarr -- /opt/telegarr/venv/bin/python -m telegarr password
     systemctl enable --quiet telegarr
     systemctl restart telegarr
-    echo "Web UI: http://$(hostname -I | awk '{print $1}'):8990" ;;
+    about ;;
   signin)                                            # Two-Step Verification password for a QR sign-in
     [ "$(id -u)" = 0 ] || { echo "Run this as root." >&2; exit 1; }
     cd /opt/telegarr
@@ -34,5 +59,5 @@ case "${1:-}" in
   logs)    exec journalctl -u telegarr -f -n 50 ;;
   update)  shift; exec /usr/bin/telegarr-update "$@" ;;
   version) cat /opt/telegarr/.installed_version ;;
-  *)       echo "usage: telegarr setup | password | signin | status | logs | update [version|--check] | version" >&2; exit 1 ;;
+  *)       echo "usage: telegarr about | setup | password | signin | status | logs | update [version|--check] | version" >&2; exit 1 ;;
 esac
