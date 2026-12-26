@@ -341,10 +341,13 @@ function history() {
   for (const x of list) { const d = day(new Date(x.at * 1000)); days.set(d, [...(days.get(d) || []), x]); }
   const row = (x) => {
     const id = x.at + x.title, open_ = unrolled === id;
-    return h("div", {class: "past"}, h("button", {type: "button", "aria-expanded": String(open_), "data-tip": x.file || null, onclick: () => { unrolled = open_ ? null : id; shown = ""; draw(); }},
-      h("strong", {}, x.title), h("span", {class: "how soft"}, x.how), h("span", {class: "at soft"}, clock(new Date(x.at * 1000))), h("span", {class: "fold soft"}, icon(open_ ? "up" : "down", 15)),
-      h("span", {class: "to"}, pill(x.app, x.kind))),
-      open_ && h("div", {class: "original"}, h("div", {class: "soft"}, "Original file"), h("div", {class: "file"}, x.file || "Not known")));
+    const again = (style) => ib("again", "Download it again", {onclick: (e) => { e.currentTarget.disabled = true; act(() => api("again", {at: x.at, title: x.title}),
+      `Getting ${x.title} again. If you have a file for it by then, it waits under Attention.`).then(() => { shown = ""; draw(); up(); }); }}, "plain " + style);
+    return h("div", {class: x.result ? "past off" : "past"}, h("div", {class: "entry"},
+      h("button", {type: "button", "aria-expanded": String(open_), "data-tip": x.file || null, onclick: () => { unrolled = open_ ? null : id; shown = ""; draw(); }},
+        h("strong", {}, x.title), h("span", {class: "how soft"}, x.how), h("span", {class: "at soft"}, clock(new Date(x.at * 1000))), h("span", {class: "fold soft"}, icon(open_ ? "up" : "down", 15)),
+        h("span", {class: "to"}, pill(x.app, x.kind))), again("beside")),
+      open_ && h("div", {class: "original"}, h("div", {class: "words"}, h("div", {class: "soft"}, "Original file"), h("div", {class: "file"}, x.file || "Not known")), again("within")));
   };
   body(all > 0 && h("p", {class: "soft totals"}, [many(t.radarr, "movie"), many(t.sonarr, "episode"),
       t.bytes > 0 && size(t.bytes) + (t.since ? " since " + new Date(t.since * 1000).toLocaleDateString([], {month: "short", day: "numeric", ...(new Date(t.since * 1000).getFullYear() !== new Date().getFullYear() && {year: "numeric"})}) : "")]
@@ -353,8 +356,8 @@ function history() {
       h("div", {class: "tabs", role: "group", "aria-label": "Show"}, ["All", "Movies", "Episodes"].map((f) =>
         h("button", {type: "button", "aria-pressed": String(filter === f), onclick: () => { filter = f; draw(); }}, f)))),
     list.length ? [...days].map(([d, xs]) => h("section", {class: "day"}, h("h2", {}, d), xs.map(row)))
-      : h("p", {class: "empty"}, state.history.length ? "Nothing matches." : "Nothing here yet. Your imports are listed here."),
-    state.history.length >= 500 && h("p", {class: "soft"}, "The last 500 imports are listed. The totals count all of them."));
+      : h("p", {class: "empty"}, state.history.length ? "Nothing matches." : "Nothing here yet. Videos you import, cancel or dismiss are listed here."),
+    state.history.length >= 500 && h("p", {class: "soft"}, "The last 500 videos are listed. The totals count every import."));
   if (typing) { search.focus(); search.setSelectionRange(wanted.length, wanted.length); }
 }
 

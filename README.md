@@ -161,7 +161,7 @@ then run `systemctl restart telegarr`.
 |---|---|
 | **Activity** | What's downloading, and the queue. Pause, cancel, or move a video to the top |
 | **Attention** | Videos that need a decision from you |
-| **History** | What was imported, with a search box and totals |
+| **History** | What you imported, cancelled or dismissed, with a search box and totals. Download any of it again: on a phone, tap the row first |
 | **Settings** | Apps, Downloads (free space and hours), Titles (presets and remembered names), Telegram, Connect (alerts), General (log level and backup) |
 | **System** | Whether everything is connected, events, and log files to download |
 

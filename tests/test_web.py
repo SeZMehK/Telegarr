@@ -88,6 +88,23 @@ def test_pick_a_movie(ui):
     assert ui.tg.last(11) == "Imported: Adventures (2026) (you picked it)"
 
 
+def test_download_again(ui):
+    forward(ui, ui.d, 11, "Nope (2021).mkv")
+
+    async def steps(c):
+        await post(c, "dismiss", ids=[11])
+        x = (await (await c.get("/api/state")).json())["history"][0]
+        assert (x["title"], x["result"]) == ("Nope (2021)", "dismissed")
+        for wrong in ({}, {"at": "x", "title": []}, {"at": x["at"], "title": "Other"}):
+            assert (await post(c, "again", **wrong))[0] == 400
+        assert await post(c, "again", at=x["at"], title=x["title"]) == (200, {"ok": True})
+        await settle(ui.d)
+        s = await (await c.get("/api/state")).json()
+        assert [a["reason"] for a in s["attention"]] == ["missing"]
+        assert (await post(c, "again", at=x["at"], title=x["title"]))[0] == 400     # it's already waiting
+    ui.run(steps)
+
+
 def test_replacing_needs_a_clear_yes(ui):
     forward(ui, ui.d, 11, "Has File (2020).mkv")
 

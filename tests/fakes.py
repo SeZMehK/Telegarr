@@ -168,9 +168,15 @@ class FakeTelegram:
         self.downloads = self.broken = 0
 
     async def get_messages(self, channel, ids=None, limit=0, min_id=0):
+        if isinstance(ids, list):
+            return [next((m for m in self.messages if m.id == i), None) for i in ids]
         if ids:
             return next((m for m in self.messages if m.id == ids), None)
         return [m for m in reversed(self.messages) if m.id > min_id]
+
+    async def iter_messages(self, channel, limit=None):
+        for m in list(reversed(self.messages))[:limit]:
+            yield m
 
     async def send_message(self, channel, text, reply_to, parse_mode):
         self.next_id += 1

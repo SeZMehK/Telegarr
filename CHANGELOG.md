@@ -12,6 +12,9 @@ Version format: MAJOR.MINOR.PATCH. Every update gets a new number.
 - **Offline apps** show in the side menu, or at the top on a phone. Telegarr checks once a minute, only while
   the page is open
 - **History** is grouped by day. Tap a row to see the original file name
+- **Cancelled and dismissed videos** are in History too. They don't count in the totals
+- **Download again** from History (on a phone, tap the row first). It goes through the same check as a new video, so a file you already have
+  is never replaced without asking you. The video must still be in your Telegram channel
 - **Adding a title** with a preset shows its folder, quality and tags first
 - Clearer messages when an app can't be reached
 

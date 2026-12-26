@@ -112,6 +112,7 @@ class UI:
                 web.get("/api/telegram/channels", self.telegram_channels),
                 web.post("/api/telegram/channel", self.telegram_channel),
                 web.post("/api/cancel", self.cancel), web.post("/api/retry", self.retry),
+                web.post("/api/again", self.again),
                 web.post("/api/dismiss", self.dismiss), web.post("/api/pick", self.pick),
                 web.get("/api/library", self.library), web.get("/api/episodes", self.episodes),
                 web.get("/api/lookup", self.lookup), web.get("/api/poster", self.poster), web.get("/api/choices", self.choices), web.get("/api/recycles", self.recycles),
@@ -193,6 +194,11 @@ class UI:
     async def retry(self, request):
         for mid in self.mids(await body(request)):
             await self.drop.retry(mid)
+        return web.json_response({"ok": True})
+
+    async def again(self, request):
+        b = await body(request)
+        await self.drop.redownload(b.get("at"), b.get("title"))
         return web.json_response({"ok": True})
 
     async def dismiss(self, request):
