@@ -24,9 +24,12 @@ search Telegram, index channels, or read your other chats. Use it for videos you
 
 **[Install](#install-in-one-line)** · **[First setup](docs/INSTALL.md#first-setup)** · **[Using it](docs/USING.md)** · **[Alerts](docs/ALERTS.md)** · **[Commands](docs/USING.md#commands)** · **[Security](SECURITY.md)** · **[Releases](https://github.com/SeZMehK/Telegarr/releases)**
 
-> [!NOTE]
-> This is an early version, and it works through your own Telegram account. Read [SECURITY.md](SECURITY.md) before
-> you install it.
+> [!WARNING]
+> **Telegarr signs in with your own Telegram account.** Its sign-in is stored on the machine you install it on, so
+> anyone who gets into that machine could get into your Telegram. Read [SECURITY.md](SECURITY.md) first, and keep
+> the web UI on your home network.
+>
+> It's also still an early version, so expect a few rough edges.
 
 ## What's new
 
