@@ -12,7 +12,7 @@ h1,h2,.brand{font-family:"Chakra Petch",system-ui,sans-serif;font-weight:600;lin
 h1{font-size:28px}h2{font-size:19px}p{margin:0}strong{font-weight:600}
 a{color:var(--mako);text-decoration:none}
 .icon{flex:none;display:block;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.i-pause{stroke-width:3.4}
+.i-pause{stroke-width:3.4}.i-settings{fill:currentColor;fill-rule:evenodd;stroke:none}
 .soft{color:var(--soft)}.warn{color:var(--amber)}.good{color:var(--mako)}.bad{color:var(--bad)}
 .file,.original .file{font:12.5px/1.5 var(--mono);color:var(--soft);overflow-wrap:anywhere}
 :focus-visible{outline:2px solid var(--mako);outline-offset:2px}

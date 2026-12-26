@@ -27,13 +27,14 @@ function h(tag, props, ...children) {
 
 // One meaning, one icon
 const ICONS = {
-  activity: "M12 4v11M7 10.5l5 5 5-5M4 20h16", attention: "M12 3.5L2.5 20h19zM12 10v4.5M12 17.2v.1",
+  activity: "M2.5 12h4.5l2.5-7 5 14 2.5-7h4.5", attention: "M12 3.5L2.5 20h19zM12 10v4.5M12 17.2v.1",
   history: "M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17zM12 7v5l3.5 2",
-  settings: "M4 7h9M19 7h1M4 17h1M11 17h9M16 9.6a2.6 2.6 0 1 0 0-5.2 2.6 2.6 0 0 0 0 5.2zM8 19.6a2.6 2.6 0 1 0 0-5.2 2.6 2.6 0 0 0 0 5.2z",
+  settings: "M13.5 11.8L15.4 12.3L14.9 14.6L13 14.4L12.1 15.7L13 17.5L11.1 18.7L9.8 17.2L8.2 17.5L7.7 19.4L5.4 18.9L5.6 17L4.3 16.1L2.5 17L1.3 15.1L2.8 13.8L2.5 12.2L0.6 11.7L1.1 9.4L3 9.6L3.9 8.3L3 6.5L4.9 5.3L6.2 6.8L7.8 6.5L8.3 4.6L10.6 5.1L10.4 7L11.7 7.9L13.5 7L14.7 8.9L13.2 10.2zM10.4 12a2.4 2.4 0 1 0 -4.8 0 2.4 2.4 0 1 0 4.8 0zM21.9 5.7L23.3 6.2L22.7 8.1L21.3 7.7L20.3 8.6L20.6 10.1L18.7 10.5L18.3 9.1L17 8.7L15.9 9.6L14.6 8.2L15.6 7.2L15.3 5.9L13.9 5.4L14.5 3.5L15.9 3.9L16.9 3L16.6 1.5L18.5 1.1L18.9 2.5L20.2 2.9L21.3 2L22.6 3.4L21.6 4.4zM20 5.8a1.4 1.4 0 1 0 -2.8 0 1.4 1.4 0 1 0 2.8 0zM21.7 17.1L23.2 17.2L23.2 19.2L21.7 19.3L21.1 20.4L21.7 21.7L20.1 22.7L19.3 21.4L17.9 21.4L17.1 22.7L15.5 21.7L16.1 20.4L15.5 19.3L14 19.2L14 17.2L15.5 17.1L16.1 16L15.5 14.7L17.1 13.7L17.9 15L19.3 15L20.1 13.7L21.7 14.7L21.1 16zM20 18.2a1.4 1.4 0 1 0 -2.8 0 1.4 1.4 0 1 0 2.8 0z",
   system: "M4 5h16v6H4zM4 13h16v6H4zM8 8v.1M8 16v.1",
   apps: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z", titles: "M4 5h16v14H4zM8 5v14M16 5v14",
   telegram: "M3 11.5L21 4l-3.5 16-6-5zM11.5 15L21 4", connect: "M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15zM10 21h4",
-  status: "M3 12h4l2.5-6 4.5 12 2.5-6H21", events: "M8 6h12M8 12h12M8 18h12M4 6v.1M4 12v.1M4 18v.1", files: "M6 3h8l4 4v14H6zM14 3v4h4M9 13h6M9 17h6",
+  general: "M4 7h9M19 7h1M4 17h1M11 17h9M16 9.6a2.6 2.6 0 1 0 0-5.2 2.6 2.6 0 0 0 0 5.2zM8 19.6a2.6 2.6 0 1 0 0-5.2 2.6 2.6 0 0 0 0 5.2z",
+  status: "M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17zM8 12.3l2.8 2.8 5.2-5.7", events: "M8 6h12M8 12h12M8 18h12M4 6v.1M4 12v.1M4 18v.1", files: "M6 3h8l4 4v14H6zM14 3v4h4M9 13h6M9 17h6",
   pause: "M8 5v14M16 5v14", play: "M8 5v14l11-7z", close: "M6 6l12 12M18 6L6 18", check: "M4.5 12.5l5 5 10-11",
   top: "M5 4h14M12 20V9M7 13.5L12 8.5l5 5", swap: "M4 8h14M14 4l4 4-4 4M20 16H6M10 12l-4 4 4 4",
   search: "M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.5 15.5L21 21", plus: "M12 5v14M5 12h14", library: "M5 4v16M9.5 4v16M14 4.6l4.6 15.2",
@@ -43,7 +44,7 @@ const ICONS = {
   trash: "M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13M10 11v5M14 11v5", download: "M12 4v11M7 10.5l5 5 5-5M4 20h16", upload: "M12 16V5M7 9.5l5-5 5 5M4 20h16",
   out: "M14 4H5v16h9M10 12h11M17 8l4 4-4 4", go: "M4 12h15M13 6l6 6-6 6", up: "M6 15l6-6 6 6", down: "M6 9l6 6 6-6", right: "M9 6l6 6-6 6", back: "M15 6l-6 6 6 6",
   qr: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 18h2v2h-2zM18 14h2M14 18v2", film: "M4 4h16v16H4zM8 4v16M16 4v16M4 9h4M4 15h4M16 9h4M16 15h4"};
-ICONS.downloads = ICONS.activity; ICONS.general = ICONS.settings;
+ICONS.downloads = ICONS.download;
 
 function icon(name, size = 20) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"), path = document.createElementNS(svg.namespaceURI, "path");
