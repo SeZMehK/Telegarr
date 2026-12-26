@@ -46,7 +46,7 @@ MOUNT_HOST=/mnt/media MOUNT_CT=/mnt/media bash -c "$(wget -qO- https://raw.githu
 apt install -y git && git clone https://github.com/SeZMehK/Telegarr.git /opt/telegarr/src && bash /opt/telegarr/src/install.sh
 ```
 
-Then run `telegarr password` there, and open the address it shows. [First setup](docs/INSTALL.md#first-setup) takes it from here.
+Then run `telegarr password` (on Proxmox: `pct exec <ID> -- telegarr password`), and open the address it shows. [First setup](docs/INSTALL.md#first-setup) takes it from here.
 
 | Platform | Install |
 |---|---|
@@ -90,7 +90,7 @@ If you know Radarr and Sonarr, you know your way around:
 | Download something again | **History** |
 | Only download at night | **Settings > Downloads** |
 | Keep an eye on free space | **Settings > Downloads**. Downloads stop when less than 20 GB would be left |
-| Move to another machine | **Settings > General**: backup and restore |
+| Move to another machine | **Settings > General**: backup and restore. You only sign in to Telegram again |
 
 ## Help and documentation
 
