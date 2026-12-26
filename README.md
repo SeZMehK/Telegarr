@@ -63,9 +63,9 @@ Then run `telegarr password` (on Proxmox: `pct exec <ID> -- telegarr password`),
 |---|---|---|
 | [![A movie that isn't in Radarr yet, and one that is there already, with both copies compared](docs/attention.png)](docs/attention.png) | [![Adding a movie with a preset, or by choosing a folder](docs/add.png)](docs/add.png) | [![Imported, cancelled and dismissed videos, with a button to download one again](docs/history.png)](docs/history.png) |
 
-| Midgar, the dark theme | Lifestream, the light theme |
+| Reactor, the dark theme | Wellspring, the light theme |
 |---|---|
-| [![Activity in the dark theme: one movie downloading and three videos waiting](docs/activity.png)](docs/activity.png) | [![The same page in the light theme](docs/lifestream.png)](docs/lifestream.png) |
+| [![Activity in the dark theme: one movie downloading and three videos waiting](docs/activity.png)](docs/activity.png) | [![The same page in the light theme](docs/wellspring.png)](docs/wellspring.png) |
 
 ## Why Telegarr?
 

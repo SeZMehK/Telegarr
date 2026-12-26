@@ -2,6 +2,10 @@
 
 Version format: MAJOR.MINOR.PATCH. Every update gets a new number.
 
+## 0.14.2 — 2026-12-26
+- **The themes have new names:** Reactor is the dark one, and Wellspring the light one. If you had picked one
+  before, choose it once more under Settings > General
+
 ## 0.14.1 — 2026-12-26
 - **Easier first sign-in:** Settings > Telegram shows step by step how to get your `api_id` and `api_hash`, with a
   link to the right page and what to do when Telegram's form only says ERROR
@@ -13,7 +17,7 @@ Version format: MAJOR.MINOR.PATCH. Every update gets a new number.
   Telegarr's version, address and commands. `telegarr about` shows the same
 
 ## 0.13.0 — 2026-12-26
-- **Two themes:** Midgar is the dark look you know, and Lifestream is a new light one. Choose under
+- **Two themes:** Reactor is the dark look you know, and Wellspring is a new light one. Choose under
   Settings > General
 - **Auto** is the default: Telegarr follows the light or dark setting of your phone or computer. Each device
   keeps its own choice

@@ -464,7 +464,7 @@ def test_older_imports_get_their_poster(ui):
 
 def test_themes_name_the_same_colors():
     css = (web.STATIC / "app.css").read_text()
-    midgar, lifestream = (set(re.findall(r"(--[\w-]+):", css.split(start)[1].split("}")[0]))
-                          for start in (":root{color-scheme:dark;", ":root[data-theme=lifestream]{"))
-    assert midgar - lifestream == {"--ink", "--amber-ink"} and lifestream <= midgar      # the text on bright buttons
-    assert set(re.findall(r"var\((--[\w-]+)\)", css)) <= midgar | {"--mono", "--glow"}
+    reactor, wellspring = (set(re.findall(r"(--[\w-]+):", css.split(start)[1].split("}")[0]))
+                          for start in (":root{color-scheme:dark;", ":root[data-theme=wellspring]{"))
+    assert reactor - wellspring == {"--ink", "--amber-ink"} and wellspring <= reactor      # the text on bright buttons
+    assert set(re.findall(r"var\((--[\w-]+)\)", css)) <= reactor | {"--mono", "--glow"}
