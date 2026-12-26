@@ -130,7 +130,7 @@ If you know Radarr and Sonarr, you know your way around:
 
 | Need | Read |
 |---|---|
-| Installing, first setup and updating | [Install](docs/INSTALL.md) |
+| Installing, first setup, updating and removing | [Install](docs/INSTALL.md) |
 | What each page and button does, commands, tips | [Using Telegarr](docs/USING.md) |
 | Discord and Home Assistant | [Alerts](docs/ALERTS.md) |
 | What's stored, and how to keep it safe | [Security](SECURITY.md) |
@@ -143,7 +143,7 @@ Bug reports and ideas are welcome, above all wrong matches: include the exact fi
 
 ## Credits
 
-Built on [Telethon](https://github.com/LonamiWebs/Telethon) and [aiohttp](https://github.com/aio-libs/aiohttp). The
+Built on [Telethon](https://codeberg.org/Lonami/Telethon) and [aiohttp](https://github.com/aio-libs/aiohttp). The
 bundled fonts, Chakra Petch and IBM Plex Sans, are under the SIL Open Font License. Telegarr isn't affiliated with
 Telegram, Radarr or Sonarr.
 

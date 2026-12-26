@@ -7,7 +7,7 @@ set -euo pipefail
 
 # Shown when a shell opens
 cat > /etc/profile.d/telegarr.sh <<'EOF'
-case $- in *i*) [ "$(id -u)" != 0 ] || telegarr about ;; esac
+case $- in *i*) [ "$(id -u)" != 0 ] || telegarr about || true ;; esac
 EOF
 # Debian's standard text about its license, unless somebody wrote their own
 if grep -q "programs included with the Debian GNU/Linux system" /etc/motd 2>/dev/null; then : > /etc/motd; fi

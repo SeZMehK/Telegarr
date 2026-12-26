@@ -2,6 +2,13 @@
 
 Version format: MAJOR.MINOR.PATCH. Every update gets a new number.
 
+## 0.14.4 — 2026-12-26
+- **Fixed:** the clean-up after an import removed every empty folder inside the download folder, also ones that
+  Telegarr didn't make. Now it only removes its own. Files were never affected
+- Telegarr doesn't accept a Radarr or Sonarr library folder as its download folder any more
+- The web UI uses much less data while it's open, which helps with a long history
+- The install guide says how to fix a share that Telegarr can't write to, and how to remove Telegarr
+
 ## 0.14.3 — 2026-12-26
 - **Installing on Proxmox:** choose the container's cores, memory, disk size and a fixed IP address with `CORES`,
   `MEMORY`, `DISK`, `IP` and `GATEWAY`. The README lists every option. Nothing changes for existing containers

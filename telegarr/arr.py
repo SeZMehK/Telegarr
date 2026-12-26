@@ -160,6 +160,14 @@ def app_sees_folder(app):
         return None
 
 
+def is_library(app):
+    """Is the download folder one of the app's own library folders? That would mix unfinished videos into the library."""
+    try:
+        return app.app_dir in [f["path"].rstrip("/") for f in app.call("GET", "rootfolder", timeout=30)]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+
+
 def reasons(item):
     return [r.get("reason") or "" for r in item.get("rejections") or []]
 

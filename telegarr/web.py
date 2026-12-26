@@ -13,7 +13,7 @@ from aiohttp import web
 from telethon import utils
 
 from . import __version__, backup, notify
-from .arr import KINDS, Arr, Ask, Attention, app_sees_folder, check_app, ep_label
+from .arr import KINDS, Arr, Ask, Attention, app_sees_folder, check_app, ep_label, is_library
 from .auth import SESSION_DAYS, Sessions, check_password, same_username
 from .config import CONFIG, app_list, set_apps, write_private
 from .importing import NotReady, add_title, choices, episodes_after_adding, lookup
@@ -186,11 +186,13 @@ class UI:
         self.look()
         view = self.running.view() if self.running else {
             "active": None, "queue": [], "attention": [], "history": [], "totals": {"radarr": 0, "sonarr": 0, "bytes": 0, "since": None}, "held": None, "hours": None}
-        return web.json_response({**view, "apps": [{"id": a.id, "name": a.name, "kind": a.kind, "ok": self.there.get(a.id)}
+        answer = web.json_response({**view, "apps": [{"id": a.id, "name": a.name, "kind": a.kind, "ok": self.there.get(a.id)}
                                                    for a in self.apps],
                                   "channel": self.cfg.get("channel") or "", "version": __version__,
                                   "problem": self.problem,
                                   "connected": bool(self.running) and self.running.client.is_connected()})
+        answer.enable_compression()          # the page asks every 2 seconds, and a full history is long
+        return answer
 
     async def cancel(self, request):
         await self.drop.cancel(int((await body(request))["id"]))
@@ -420,6 +422,8 @@ class UI:
             version = await asyncio.to_thread(check_app, app)
         except ValueError as e:
             raise Refused(str(e)) from e
+        if await asyncio.to_thread(is_library, app):
+            raise Refused(f"{app.app_dir} is one of {name}'s library folders. Give Telegarr a folder of its own.")
         problem = await asyncio.to_thread(prepare_folder, local)
         if problem:
             raise Refused(f"{name} download folder: {problem}")

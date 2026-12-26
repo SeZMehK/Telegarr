@@ -4,7 +4,7 @@ import os
 
 from telethon import utils
 
-from .arr import Arr, app_sees_folder, check_app
+from .arr import Arr, app_sees_folder, check_app, is_library
 from .auth import MIN_LENGTH, USERNAME, forget_sessions, hash_password, valid_username
 from .config import CONFIG, app_list, load_config, set_apps, write_private
 from .storage import prepare_folder
@@ -55,8 +55,12 @@ def ask_app(cfg, kind, what):
         except ValueError as e:
             print(f"  {e}")
     print(f"Use a folder just for Telegarr, not one of your {name} library folders.")
-    local = ask_folder(f"Download folder for {what}", new.get("local_dir"))
-    seen = ask(f"The same folder as {name} sees it", new.get("app_dir") or local).rstrip("/")
+    while True:
+        local = ask_folder(f"Download folder for {what}", new.get("local_dir"))
+        seen = ask(f"The same folder as {name} sees it", new.get("app_dir") or local).rstrip("/")
+        if not is_library(Arr(name, app.url, key, local, seen, kind)):
+            break
+        print(f"  Problem: that is one of {name}'s library folders. Choose another one.")
     new.update(url=app.url, key=key, local_dir=local, app_dir=seen)
     set_apps(cfg, [new if a is old else a for a in apps] if old else [*apps, new])
     sees = app_sees_folder(Arr(name, app.url, key, local, seen, kind))

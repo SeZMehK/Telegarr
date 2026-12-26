@@ -83,4 +83,38 @@ update
 
 Run it in the container. `update --check` only looks, and `update v0.13.0` installs a certain version.
 
+## If Telegarr can't write to your share
+
+The container is unprivileged, so it may not have the rights your other machines have. In the container, see which
+group owns the folder:
+
+```bash
+ls -ln /mnt/media
+```
+
+The fourth column is the group's ID. If that group can write there, let Telegarr join it. For ID 1000:
+
+```bash
+SHARE_GID=1000 bash /opt/telegarr/src/install.sh
+```
+
+If the ID is 65534, the container can't use that group. Change the rights on the share or its mount on the Proxmox
+host instead.
+
+## Removing Telegarr
+
+First end its session in Telegram, under **Settings > Devices**. Then delete the container, or on a Debian machine, as
+root:
+
+```bash
+systemctl disable --now telegarr
+[ "$(readlink /usr/bin/update)" != /usr/bin/telegarr-update ] || rm /usr/bin/update
+rm -rf /opt/telegarr /var/lib/telegarr /etc/telegarr
+rm -f /usr/bin/telegarr /usr/bin/telegarr-update /etc/systemd/system/telegarr.service
+systemctl daemon-reload
+userdel telegarr
+```
+
+Your library and download folders stay as they are.
+
 [Back to the README](../README.md)

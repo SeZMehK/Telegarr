@@ -7,6 +7,8 @@ folder holds your Radarr and Sonarr API keys in `config.json`. Both are readable
 
 - Give Telegarr its own container or machine, and protect its backups: they contain the login.
 - Turn on Two-Step Verification in Telegram.
+- Telegram watches accounts that sign in with unofficial apps like this one, and bans those that spam or flood.
+  Telegarr only reads your channel and posts its replies there, but nobody can promise that this is without risk.
 - Keep the channel private, and don't add other admins. Any admin's posts would be downloaded.
 - To cut off access, end the session in Telegram under **Settings > Devices**.
 
