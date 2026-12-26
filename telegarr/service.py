@@ -12,7 +12,7 @@ from pathlib import Path
 from telethon import events, utils
 
 from . import __version__
-from .arr import KINDS, Arr, Ask, Attention, DownloadFailed
+from .arr import KINDS, Arr, Ask, Attention, DownloadFailed, cause
 from .config import INCOMING, MARKER, STATE, app_list, load_config, now_open, write_private
 from .importing import import_video, listed
 from .logs import Logs
@@ -253,7 +253,7 @@ class Drop:
                     await self.identify(job)
                 except (OSError, ValueError) as e:
                     if len([a for a in self.apps if a.kind == job.kind]) != 1:
-                        raise Attention(f"Couldn't check your libraries ({e}). Try again when they're all running.") from e
+                        raise Attention(f"Couldn't check your libraries ({cause(e)}). Try again when they're all running.") from e
                     # Only one place it can go, so download now and match it afterwards
                     log.warning("Couldn't check the library for %s, downloading first", job.stem)
                 job.task = None
@@ -392,7 +392,7 @@ class Drop:
                     pass
                 if attempt <= ATTEMPTS:
                     await asyncio.sleep(20 * attempt)
-        raise DownloadFailed(f"Download failed after {ATTEMPTS} tries. Press Try again, or forward it again.")
+        raise DownloadFailed(f"Download failed after {ATTEMPTS} tries. Try again, or forward it again.")
 
     async def go_on(self, message, part, start, size, progress):
         """The rest of a file, from a whole piece on."""
@@ -445,7 +445,7 @@ class Drop:
     @staticmethod
     def no_answer(app, e):
         return (f"{app.name} didn't answer properly ({e}). The file is safe. "
-                "Use Try again, or forward the video again; it won't download twice.")
+                "Try again, or forward the video again; it won't download twice.")
 
     async def place(self, job, app):
         """Get the video into this app's download folder. Returns False if the message is gone."""
@@ -631,7 +631,7 @@ class Drop:
             if found and waiting:
                 title = found["title"] + (f" ({found['year']})" if found["year"] else "")
                 log.info("%s can be found now", title)
-                where = f"is in {app.name} now. Press Try again." if found["in_library"] else f"can be added to {app.name} now."
+                where = f"is in {app.name} now. Try again to import it." if found["in_library"] else f"can be added to {app.name} now."
                 self.notifier.event("attention", "Found it", title, f"{title} {where}", app.name,
                                     self.picture(poster_of({"found": {**found, "app": app_id}}), found))
 
