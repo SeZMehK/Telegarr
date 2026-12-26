@@ -183,7 +183,7 @@ function drawNav() {
     const open_ = unfolded === id;
     return [h("button", {type: "button", "data-menu": id, "aria-expanded": String(open_), class: page === id && "here", onclick: () => { unfolded = open_ ? "" : id; drawNav(); }},
       icon(id), h("span", {}, label), icon(open_ ? "up" : "down", 18)),
-      open_ && h("div", {class: "under"}, PARTS[id].map(([p, name]) => link(`${id}/${p}`, name, page === id && part === p)))].filter(Boolean);
+      open_ && h("div", {class: "under"}, PARTS[id].map(([p, name]) => link(`${id}/${p}`, name, page === id && part === p, icon(p, 18))))].filter(Boolean);
   }));
   document.getElementById("tabbar").replaceChildren(...PAGES.map(([id, label]) =>
     h("a", {href: "#" + id, "aria-current": page === id && "page"}, icon(id, 22), h("span", {}, label), id === "attention" && badge())));

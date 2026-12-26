@@ -26,6 +26,7 @@ a{color:var(--mako);text-decoration:none}
 #menu span{flex:1}#menu .badge{flex:none}
 #menu a:hover,#menu button:hover{color:var(--text)}#menu .here{color:var(--text);font-weight:600}
 #menu a[aria-current]{background:var(--on);color:var(--mako);font-weight:600}
+#menu .under a{gap:10px}
 .under{flex:none;margin-left:21px;padding-left:11px;border-left:1px solid var(--edge);display:flex;flex-direction:column;gap:2px}
 .badge{min-width:24px;padding:1px 6px;border-radius:11px;background:var(--amber);color:#241800;font-size:13px;font-weight:600;text-align:center}
 #links{flex:none;max-height:30vh;overflow-y:auto;scrollbar-width:thin;padding:14px 12px 0;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:8px;font-size:14px}
