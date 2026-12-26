@@ -690,9 +690,7 @@ async function connect() {
     const when = h("fieldset", {}, h("legend", {}, "Tell me about"), picks.map((p) => p[2]));
     const [user, userL] = field("Name to post as", c.username || "", {maxlength: "80", placeholder: "Leave empty to use the webhook's own name"});
     const [avatar, avatarL] = field("Avatar", c.avatar || "", {inputmode: "url", placeholder: "Web address of a picture, or empty for the webhook's own"});
-    const look = id === "discord" && h("div", {class: "stackish"}, h("div", {class: "grid"}, userL, avatarL),
-      c.has_url && tester(() => api("connect/logo", {}), c.logo ? "Set the logo again" : "Use the Telegarr logo", "Sending the logo…"),
-      c.has_url && h("p", {class: "soft"}, "This makes the logo the webhook's own picture in Discord. If another app posts through the same webhook, its messages get it too."));
+    const look = id === "discord" && h("div", {class: "stackish"}, h("div", {class: "grid"}, userL, avatarL));
     const values = forms[id] = () => ({on: on.checked, url: url.value, triggers: picks.filter((p) => p[1].checked).map((p) => p[0]),
       ...(look && {username: user.value, avatar: avatar.value})});
     const test = tester(() => api("connect/test", {service: id, ...values(), link: link.value}));

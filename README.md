@@ -171,8 +171,7 @@ Telegarr posts as you, so Telegram doesn't alert you to its messages. Under **Se
 send alerts to:
 
 - **Discord:** paste a webhook address from **Server Settings > Integrations > Webhooks**.
-  You can set the name and avatar here, or leave them empty to use the webhook's own. **Use the Telegarr
-  logo** makes the logo the webhook's picture, so give Telegarr its own webhook if other apps post too.
+  You can set the name and avatar here, or leave them empty to use the webhook's own.
 - **Home Assistant:** paste `http://<home assistant>:8123/api/webhook/<your-id>`, and add an automation
   that uses the same ID. Change the notify action to your phone's:
 

@@ -2,6 +2,10 @@
 
 Version format: MAJOR.MINOR.PATCH. Every update gets a new number.
 
+## 0.11.1 — 2026-12-25
+- Discord alerts show the Telegarr logo beside its name by themselves, like Radarr's and Sonarr's. The "Use
+  the Telegarr logo" button is gone
+
 ## 0.11.0 — 2026-12-25
 - **Downloads go on where they stopped** after a lost connection, a long pause or a restart, instead of
   starting from zero

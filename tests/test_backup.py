@@ -66,7 +66,7 @@ def fill(ui):
     ui.cfg.update(api_id=12345678, api_hash=SECRETS[0], link="http://t:8990", log_level="debug",
                   hours={"on": True, "from": "23:00", "to": "07:00"},
                   connect={"discord": {"on": True, "url": "https://discord.com/api/webhooks/1/abc", "triggers": ["attention"],
-                                       "username": "Telegarr", "avatar": "", "icon": "https://cdn.discordapp.com/avatars/1/a.png"},
+                                       "username": "Telegarr", "avatar": ""},
                            "homeassistant": {"on": False, "url": "", "triggers": []}},
                   presets=[{"id": "ab", "name": "P", "app": "radarr", "folder": "/media/One", "profile": 4,
                             "monitor": "none", "type": "standard", "tags": ["kids"]}])
