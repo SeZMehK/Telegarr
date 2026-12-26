@@ -2,7 +2,7 @@
 
 <picture>
 <source media="(prefers-color-scheme: light)" srcset="docs/banner-light.jpg">
-<img src="docs/banner-dark.jpg" alt="Telegarr: forward a video on Telegram, find it in Radarr or Sonarr">
+<img src="docs/banner-dark.jpg" alt="Telegarr: videos in a box marked Telegram, with arrows to Radarr and Sonarr">
 </picture>
 
 Forward a video to your private Telegram channel. Telegarr downloads it, works out what it is, and imports it
