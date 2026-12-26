@@ -2,6 +2,12 @@
 
 Version format: MAJOR.MINOR.PATCH. Every update gets a new number.
 
+## 0.13.0 — 2026-12-26
+- **Two themes:** Midgar is the dark look you know, and Lifestream is a new light one. Choose under
+  Settings > General
+- **Auto** is the default: Telegarr follows the light or dark setting of your phone or computer. Each device
+  keeps its own choice
+
 ## 0.12.0 — 2026-12-26
 - **A new look**, for phones and computers. Posters bring the color, and each Radarr and Sonarr has a lit
   name tag, so you see at a glance where a video goes

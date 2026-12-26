@@ -1,6 +1,7 @@
 """The web UI's API: sign-in, protection, and everything a person can do there."""
 import asyncio
 import json
+import re
 
 from fakes import forward, real_sleep
 from webui import PASSWORD, H, NSLog
@@ -38,6 +39,9 @@ def test_everything_needs_a_sign_in(ui):
         page = await c.get("/")
         assert page.status == 200 and "script-src 'self'" in page.headers["Content-Security-Policy"]
         assert (await c.get("/static/app.js")).status == 200
+        page = await (await c.get("/")).text()                         # the theme is set before the styles load
+        assert 0 < page.index("/static/theme.js") < page.index("/static/app.css")
+        assert (await c.get("/static/theme.js")).status == 200
         assert (await c.get("/static/../config.py")).status == 404
     ui.run(steps, sign_in=False)
 
@@ -436,3 +440,11 @@ def test_older_imports_get_their_poster(ui):
                                {"title": "Gone (1990)", "app": "Radarr", "kind": "radarr", **old}]
     ui.d.fill_history()
     assert [x.get("title_id") for x in ui.d.state.d["history"]] == [1, 5, None]
+
+
+def test_themes_name_the_same_colors():
+    css = (web.STATIC / "app.css").read_text()
+    midgar, lifestream = (set(re.findall(r"(--[\w-]+):", css.split(start)[1].split("}")[0]))
+                          for start in (":root{color-scheme:dark;", ":root[data-theme=lifestream]{"))
+    assert midgar - lifestream == {"--ink", "--amber-ink"} and lifestream <= midgar      # the text on bright buttons
+    assert set(re.findall(r"var\((--[\w-]+)\)", css)) <= midgar | {"--mono", "--glow"}

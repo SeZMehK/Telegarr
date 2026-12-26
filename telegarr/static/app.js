@@ -43,14 +43,24 @@ const ICONS = {
   save: "M5 4h11l3 3v13H5zM8.5 4v5h6V4M8.5 20v-6h7v6", test: "M9.5 3h5M10.5 3v6L5 19a1.3 1.3 0 0 0 1.2 2h11.6a1.3 1.3 0 0 0 1.2-2L13.5 9V3M8 15h8",
   trash: "M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13M10 11v5M14 11v5", download: "M12 4v11M7 10.5l5 5 5-5M4 20h16", upload: "M12 16V5M7 9.5l5-5 5 5M4 20h16",
   out: "M14 4H5v16h9M10 12h11M17 8l4 4-4 4", go: "M4 12h15M13 6l6 6-6 6", up: "M6 15l6-6 6 6", down: "M6 9l6 6 6-6", right: "M9 6l6 6-6 6", back: "M15 6l-6 6 6 6",
-  qr: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 18h2v2h-2zM18 14h2M14 18v2", film: "M4 4h16v16H4zM8 4v16M16 4v16M4 9h4M4 15h4M16 9h4M16 15h4"};
+  qr: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 18h2v2h-2zM18 14h2M14 18v2", midgar: "M20.3 14.2A8.6 8.6 0 1 1 9.8 3.7a6.8 6.8 0 0 0 10.5 10.5z", lifestream: "M12 16.3a4.3 4.3 0 1 0 0-8.6 4.3 4.3 0 0 0 0 8.6zM12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4",
+  auto: "M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17zM12 3.5v17M15 6v12M18 8.5v7", film: "M4 4h16v16H4zM8 4v16M16 4v16M4 9h4M4 15h4M16 9h4M16 15h4"};
 ICONS.downloads = ICONS.download;
+const LOGO = "M14 8h36a8 8 0 0 1 8 8v24a8 8 0 0 1-8 8H30L17 58V48h-3a8 8 0 0 1-8-8V16a8 8 0 0 1 8-8zM13 15v6h6v-6zM13 25v6h6v-6zM13 35v6h6v-6zM45 15v6h6v-6zM45 25v6h6v-6zM45 35v6h6v-6zM25 15v26h14V15z";
 
 function icon(name, size = 20) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"), path = document.createElementNS(svg.namespaceURI, "path");
   for (const [k, v] of Object.entries({viewBox: "0 0 24 24", width: size, height: size, "aria-hidden": "true", class: "icon i-" + name})) svg.setAttribute(k, v);
   path.setAttribute("d", ICONS[name]);
   svg.append(path);
+  return svg;
+}
+
+function logo() {
+  const svg = icon("film", 32);
+  svg.setAttribute("viewBox", "0 0 64 64");
+  svg.setAttribute("class", "logo");
+  svg.firstChild.setAttribute("d", LOGO);
   return svg;
 }
 
@@ -142,7 +152,7 @@ function sure(text, name, yes, run, no = "Cancel") {
 // ---------------------------------------------------------------- frame
 
 function brand() {
-  return h("div", {class: "brand"}, h("img", {src: "/static/logo.svg", alt: "", width: 32, height: 32}), "Telegarr");
+  return h("div", {class: "brand"}, logo(), "Telegarr");
 }
 
 function login(message) {
@@ -742,7 +752,7 @@ async function load(path, ...from) {
 async function land() {
   const here = page, notes = {
     apps: listed(state.apps.map((a) => a.name)) || "Add your Radarr or Sonarr", downloads: "Free space and download hours", titles: "Presets and remembered names",
-    telegram: state.connected ? `Watching “${state.channel}”` : "Not connected", connect: "Discord and Home Assistant alerts", general: "Log level, backup, sign out",
+    telegram: state.connected ? `Watching “${state.channel}”` : "Not connected", connect: "Discord and Home Assistant alerts", general: "Theme, log level, backup, sign out",
     status: "Everything is connected", events: "What happened lately", files: "For when something goes wrong"};
   const down = [!state.connected && "Telegram", ...state.apps.filter((a) => a.ok === false).map((a) => a.name)].filter(Boolean);
   if (down.length) notes.status = `${listed(down)} ${down.length > 1 ? "are" : "is"} offline`;
@@ -1032,11 +1042,25 @@ function backups() {
     h("div", {class: "acts"}, ib("upload", "Choose a backup file", {onclick: () => file.click()}), file), ready)];
 }
 
+const THEMES = [["auto", "Auto", "Follows this device"], ["midgar", "Midgar", "Dark"], ["lifestream", "Lifestream", "Light"]];
+let theme = remembered("theme") || "auto";       // kept here too, for browsers that remember nothing
+
+function themes() {
+  const list = h("div", {class: "themes", role: "group", "aria-label": "Theme"}, THEMES.map(([id, name, about]) =>
+    h("button", {type: "button", class: "choice pic", "aria-pressed": String(id === theme), onclick: (e) => {
+      theme = id;
+      remember("theme", id);
+      window.applyTheme(id);
+      for (const b of list.children) b.setAttribute("aria-pressed", String(b === e.currentTarget));
+    }}, icon(id, 22), h("span", {class: "words"}, h("strong", {}, name), h("span", {class: "soft"}, about)))));
+  return h("section", {class: "panel"}, h("h2", {}, "Theme"), list, h("p", {class: "soft"}, "Each phone or computer keeps its own choice."));
+}
+
 async function general() {
   const got = await load("settings/general", "general");
   if (!got) return;
   const [s] = got, [level, levelL] = select("Log level", [["info", "Info"], ["debug", "Debug"], ["trace", "Trace"]], s.log_level);
-  body(h("section", {class: "panel"}, h("h2", {}, "Logging"), h("div", {class: "grid"}, levelL),
+  body(themes(), h("section", {class: "panel"}, h("h2", {}, "Logging"), h("div", {class: "grid"}, levelL),
     h("p", {class: "soft"}, "Debug adds every request to Radarr and Sonarr. Trace adds what they answer, and fills up quickly: only turn it on while you look for a problem. You find the files under System > Log files."),
     h("div", {class: "acts"}, ib("save", "Save", {onclick: async (e) => {
       const b = e.currentTarget; b.disabled = true;
