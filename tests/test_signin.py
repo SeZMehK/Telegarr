@@ -100,7 +100,7 @@ def fresh(tmp_path, monkeypatch):
             app = web.make_app(None, w.cfg, NSLog(), w.restart, "Telegram isn't set up yet.")
             w.signin = app[web.UI_KEY].signin
             async with TestClient(TestServer(app)) as c:
-                await c.post("/api/login", json={"password": PASSWORD}, headers=H)
+                await c.post("/api/login", json={"username": "admin", "password": PASSWORD}, headers=H)
 
                 async def post(path, **data):
                     r = await c.post("/api/" + path, json=data, headers=H)

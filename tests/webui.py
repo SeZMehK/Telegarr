@@ -29,7 +29,7 @@ def ui(world, monkeypatch, tmp_path):
             world.logs = Logs(world.cfg, tmp_path / "logs")
             async with TestClient(TestServer(web.make_app(d, world.cfg, world.logs))) as c:
                 if sign_in:
-                    assert (await c.post("/api/login", json={"password": PASSWORD}, headers=H)).status == 200
+                    assert (await c.post("/api/login", json={"username": "Admin", "password": PASSWORD}, headers=H)).status == 200
                 await steps(c)
         asyncio.run(go())
     world.run, world.d = run, d

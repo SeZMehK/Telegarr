@@ -128,7 +128,10 @@ This creates an unprivileged Debian 13 container (1 core, 512 MB RAM, 8 GB disk)
 are listed at the top of the script. If only a certain group can write to your share, set
 `SHARE_GID` to that group's ID as seen inside the container.
 
-Then set a password for the web UI, with the ID it prints:
+The container's console in Proxmox opens without a login and shows Telegarr's address.
+[SECURITY.md](SECURITY.md) says how to change that.
+
+Then choose a username and password for the web UI, with the ID it prints:
 
 ```sh
 pct exec <ID> -- telegarr password
@@ -150,7 +153,7 @@ Videos already in the channel before the first start are ignored.
 
 ## Web UI
 
-Turn it on, or change its password, with:
+Turn it on, or change its username or password, with:
 
 ```sh
 telegarr password
@@ -215,7 +218,8 @@ Home Assistant says yes to any webhook ID, so a passed test only counts once you
 | Command | What it does |
 |---|---|
 | `telegarr setup` | Change settings or sign in again, without the web UI |
-| `telegarr password` | Turn on the web UI, or change its password |
+| `telegarr about` | Version, and the address and username of the web UI |
+| `telegarr password` | Turn on the web UI, or change its username or password |
 | `telegarr signin` | Enter your Two-Step Verification password during a QR sign-in |
 | `telegarr status` | Version, state and the last log lines |
 | `telegarr logs` | Follow the log |

@@ -5,7 +5,7 @@ import os
 from telethon import utils
 
 from .arr import Arr, app_sees_folder, check_app
-from .auth import MIN_LENGTH, forget_sessions, hash_password
+from .auth import MIN_LENGTH, USERNAME, forget_sessions, hash_password, valid_username
 from .config import CONFIG, app_list, load_config, set_apps, write_private
 from .storage import prepare_folder
 from .telegram import NotReady, find_channel, make_client
@@ -68,24 +68,33 @@ def ask_app(cfg, kind, what):
         print(f"  Warning: {name} doesn't see {seen}. Imports will fail until it does.")
 
 
-def ask_password(cfg):
+def ask_sign_in(cfg):
     while True:
-        one = getpass.getpass(f"Password, at least {MIN_LENGTH} characters (hidden as you type): ")
+        name = ask("Username", cfg.get("web_username") or USERNAME)
+        if valid_username(name):
+            break
+        print("  Use up to 64 letters, numbers and . _ - @, without spaces.")
+    keep = ", or Enter to keep the current one" if cfg.get("web_password") else ""
+    while True:
+        one = getpass.getpass(f"Password, at least {MIN_LENGTH} characters{keep} (hidden as you type): ")
+        if not one and keep:
+            break
         if len(one) < MIN_LENGTH:
             print("  That's too short.")
         elif getpass.getpass("The same password again: ") != one:
             print("  They don't match. Try again.")
         else:
             cfg["web_password"] = hash_password(one)
-            forget_sessions()                # sign out every browser
-            return
+            break
+    cfg["web_username"] = name
+    forget_sessions()                        # sign out every browser
 
 
 async def password():
     os.umask(0o007)
     cfg = load_config()
-    print("Choose a password for the Telegarr web UI. Don't reuse your Telegram password.")
-    ask_password(cfg)
+    print("Choose a username and password for the Telegarr web UI. Don't reuse your Telegram password.")
+    ask_sign_in(cfg)
     write_private(CONFIG, cfg)
 
 
@@ -116,7 +125,7 @@ async def setup():
         print("\n--- Web UI ---")
         print("It stays off until it has a password.")
         if yes("Turn it on?", True):
-            ask_password(cfg)
+            ask_sign_in(cfg)
     write_private(CONFIG, cfg)
 
     client = make_client(cfg)

@@ -1,7 +1,8 @@
-"""The web UI password and sign-ins."""
+"""The web UI username, password and sign-ins."""
 import hashlib
 import hmac
 import json
+import re
 import secrets
 import time
 
@@ -9,8 +10,9 @@ from .config import DATA, write_private
 
 SESSIONS = DATA / "sessions.json"
 MIN_LENGTH = 10
+USERNAME = "admin"                         # until a person picks another one
 SESSION_DAYS = 30
-MAX_FAILURES, WINDOW = 10, 900             # wrong passwords per address, and in how many seconds
+MAX_FAILURES, WINDOW = 10, 900             # wrong tries per address, and in how many seconds
 
 
 def hash_password(password, salt=None):
@@ -22,6 +24,15 @@ def hash_password(password, salt=None):
 def check_password(password, stored):
     salt, _, _ = stored.partition("$")
     return hmac.compare_digest(hash_password(password, bytes.fromhex(salt)), stored)
+
+
+def valid_username(name):
+    return bool(re.fullmatch(r"[A-Za-z0-9._@-]{1,64}", name))
+
+
+def same_username(name, cfg):
+    """Capitals don't matter: phones like to add one."""
+    return hmac.compare_digest(name.strip().lower().encode(), cfg.get("web_username", USERNAME).lower().encode())
 
 
 def digest(token):

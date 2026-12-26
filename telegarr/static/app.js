@@ -155,17 +155,18 @@ function brand() {
   return h("div", {class: "brand"}, logo(), "Telegarr");
 }
 
-function login(message) {
+function login(message, name = "") {
   clearInterval(timer); timer = null; state = null; shown = ""; menuShown = ""; picker = null; note = null;
   if (document.querySelector(".login") && !message) return;
   const box = h("input", {type: "password", name: "password", autocomplete: "current-password", required: true});
+  const who = h("input", {name: "username", autocomplete: "username", autocapitalize: "none", spellcheck: "false", required: true, value: name});
   const go = says(h("button", {class: "ib main wide", type: "submit"}), "go", "Sign in");
   root.replaceChildren(h("div", {class: "login"}, h("form", {class: "panel", onsubmit: async (e) => {
     e.preventDefault(); go.disabled = true;
-    try { await api("login", {password: box.value}); start(); } catch (err) { login(err.message); }
-  }}, h("h1", {class: "brand"}, brand().childNodes[0], "Telegarr"), h("label", {}, "Password", box),
+    try { await api("login", {username: who.value, password: box.value}); start(); } catch (err) { login(err.message, who.value); }
+  }}, h("h1", {class: "brand"}, brand().childNodes[0], "Telegarr"), h("label", {}, "Username", who), h("label", {}, "Password", box),
      message && h("p", {class: "bad", role: "alert"}, message), go)));
-  box.focus();
+  (name ? box : who).focus();
 }
 
 function frame() {
@@ -1068,7 +1069,7 @@ async function general() {
       b.disabled = false;
     }}, "main"))),
     backups(),
-    h("section", {class: "panel"}, h("h2", {}, "Sign out"), h("p", {class: "soft"}, "To change the password for these pages, run ", h("code", {}, "telegarr password"), " in the terminal."),
+    h("section", {class: "panel"}, h("h2", {}, "Sign out"), h("p", {class: "soft"}, "To change the username or password for these pages, run ", h("code", {}, "telegarr password"), " in the terminal."),
       h("div", {class: "acts"}, ib("out", "Sign out", {onclick: async () => { try { await api("logout", {}); } catch { /* signed out anyway */ } login(); }}))));
 }
 
