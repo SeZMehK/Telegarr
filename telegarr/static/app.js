@@ -43,7 +43,7 @@ const ICONS = {
   save: "M5 4h11l3 3v13H5zM8.5 4v5h6V4M8.5 20v-6h7v6", test: "M9.5 3h5M10.5 3v6L5 19a1.3 1.3 0 0 0 1.2 2h11.6a1.3 1.3 0 0 0 1.2-2L13.5 9V3M8 15h8",
   trash: "M4 7h16M9 7V4h6v3M6.5 7l1 13h9l1-13M10 11v5M14 11v5", download: "M12 4v11M7 10.5l5 5 5-5M4 20h16", upload: "M12 16V5M7 9.5l5-5 5 5M4 20h16",
   out: "M14 4H5v16h9M10 12h11M17 8l4 4-4 4", go: "M4 12h15M13 6l6 6-6 6", up: "M6 15l6-6 6 6", down: "M6 9l6 6 6-6", right: "M9 6l6 6-6 6", back: "M15 6l-6 6 6 6",
-  qr: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 18h2v2h-2zM18 14h2M14 18v2", midgar: "M20.3 14.2A8.6 8.6 0 1 1 9.8 3.7a6.8 6.8 0 0 0 10.5 10.5z", lifestream: "M12 16.3a4.3 4.3 0 1 0 0-8.6 4.3 4.3 0 0 0 0 8.6zM12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4",
+  qr: "M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2h-2zM18 18h2v2h-2zM18 14h2M14 18v2", reactor: "M20.3 14.2A8.6 8.6 0 1 1 9.8 3.7a6.8 6.8 0 0 0 10.5 10.5z", wellspring: "M12 16.3a4.3 4.3 0 1 0 0-8.6 4.3 4.3 0 0 0 0 8.6zM12 2.5v2M12 19.5v2M2.5 12h2M19.5 12h2M5.3 5.3l1.4 1.4M17.3 17.3l1.4 1.4M5.3 18.7l1.4-1.4M17.3 6.7l1.4-1.4",
   auto: "M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17zM12 3.5v17M15 6v12M18 8.5v7", film: "M4 4h16v16H4zM8 4v16M16 4v16M4 9h4M4 15h4M16 9h4M16 15h4"};
 ICONS.downloads = ICONS.download;
 const LOGO = "M14 8h36a8 8 0 0 1 8 8v24a8 8 0 0 1-8 8H30L17 58V48h-3a8 8 0 0 1-8-8V16a8 8 0 0 1 8-8zM13 15v6h6v-6zM13 25v6h6v-6zM13 35v6h6v-6zM45 15v6h6v-6zM45 25v6h6v-6zM45 35v6h6v-6zM25 15v26h14V15z";
@@ -1060,8 +1060,8 @@ function backups() {
     h("div", {class: "acts"}, ib("upload", "Choose a backup file", {onclick: () => file.click()}), file), ready)];
 }
 
-const THEMES = [["auto", "Auto", "Follows this device"], ["midgar", "Midgar", "Dark"], ["lifestream", "Lifestream", "Light"]];
-let theme = remembered("theme") || "auto";       // kept here too, for browsers that remember nothing
+const THEMES = [["auto", "Auto", "Follows this device"], ["reactor", "Reactor", "Dark"], ["wellspring", "Wellspring", "Light"]];
+let theme = THEMES.some(([id]) => id === remembered("theme")) ? remembered("theme") : "auto";       // kept here too, for browsers that remember nothing
 
 function themes() {
   const list = h("div", {class: "themes", role: "group", "aria-label": "Theme"}, THEMES.map(([id, name, about]) =>
