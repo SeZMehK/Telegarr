@@ -19,10 +19,9 @@ MOUNT_HOST=/mnt/media MOUNT_CT=/mnt/media bash -c "$(wget -qO- https://raw.githu
 - `MOUNT_HOST` is the share as mounted on the Proxmox host
 - `MOUNT_CT` is where the container sees it. Using the same path as your Radarr and Sonarr containers is easiest
 
-This creates an unprivileged Debian 13 container (1 core, 512 MB RAM, 8 GB disk). It doesn't change any
-other guest. To read the script first, or to see its other options, open
-[create-lxc.sh](../proxmox/create-lxc.sh). If only a certain group can write to your share, add
-`SHARE_GID=` with that group's ID as seen inside the container.
+This creates an unprivileged Debian 13 container (by default 1 core, 512 MB RAM, 8 GB disk). It doesn't change any
+other guest. The [container options](../README.md#container-options) list everything you can set, such as the ID,
+size, storage and a fixed IP address. You can also [read the script](../proxmox/create-lxc.sh) first.
 
 Then choose a username and password for the web UI, with the ID it prints:
 

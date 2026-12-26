@@ -2,6 +2,10 @@
 
 Version format: MAJOR.MINOR.PATCH. Every update gets a new number.
 
+## 0.14.3 — 2026-12-26
+- **Installing on Proxmox:** choose the container's cores, memory, disk size and a fixed IP address with `CORES`,
+  `MEMORY`, `DISK`, `IP` and `GATEWAY`. The README lists every option. Nothing changes for existing containers
+
 ## 0.14.2 — 2026-12-26
 - **The themes have new names:** Reactor is the dark one, and Wellspring the light one. If you had picked one
   before, choose it once more under Settings > General
