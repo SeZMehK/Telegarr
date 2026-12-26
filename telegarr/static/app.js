@@ -60,7 +60,7 @@ const ib = (name, tip, props, kind = "") => says(h("button", {type: "button", ..
 const remembered = (key) => { try { return localStorage.getItem("telegarr-" + key); } catch { return null; } };
 const remember = (key, value) => { try { localStorage.setItem("telegarr-" + key, value); } catch { /* fine without */ } };
 
-const tip = {box: h("div", {class: "tip", role: "tooltip", hidden: true}), of: null, wait: 0, held: false};
+const tip = {box: h("div", {class: "tip", role: "tooltip", hidden: true}), of: null, over: null, wait: 0, held: false};
 document.body.append(tip.box);
 tip.hide = () => { clearTimeout(tip.wait); tip.box.hidden = true; tip.of = null; };
 tip.show = (b) => {
@@ -71,7 +71,14 @@ tip.show = (b) => {
 };
 {
   const find = (e) => e.target.closest?.("[data-tip]");
-  document.addEventListener("pointerover", (e) => { if (e.pointerType === "mouse") { const b = find(e); if (b !== tip.of) b ? tip.show(b) : tip.hide(); } });
+  // The mouse has to rest on a button for a moment, so hints don't pop up while it's only passing by
+  document.addEventListener("pointerover", (e) => {
+    if (e.pointerType !== "mouse") return;
+    const b = find(e);
+    if (b === tip.over) return;
+    tip.hide(); tip.over = b;
+    if (b) tip.wait = setTimeout(() => { if (b.isConnected) tip.show(b); }, 700);
+  });
   document.addEventListener("focusin", (e) => { const b = find(e); if (b?.matches(":focus-visible") && !tip.held) tip.show(b); });
   document.addEventListener("focusout", tip.hide);
   document.addEventListener("pointerdown", (e) => {
