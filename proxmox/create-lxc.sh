@@ -9,6 +9,8 @@
 # Optional (default):
 #   CTID (next free)  CT_NAME (telegarr)  STORAGE (local-lvm)  TEMPLATE_STORAGE (local)
 #   BRIDGE (vmbr0)    SHARE_GID (none): group ID, inside the container, that can write to the share
+#   CORES (1)         MEMORY (512): MB of RAM        DISK (8): GB
+#   IP (dhcp): or a fixed address with its prefix, such as 192.0.2.10/24. Needs GATEWAY too
 #   REPO (SeZMehK/Telegarr)
 set -euo pipefail
 
@@ -17,6 +19,11 @@ STORAGE="${STORAGE:-local-lvm}"
 TEMPLATE_STORAGE="${TEMPLATE_STORAGE:-local}"
 BRIDGE="${BRIDGE:-vmbr0}"
 SHARE_GID="${SHARE_GID:-}"
+CORES="${CORES:-1}"
+MEMORY="${MEMORY:-512}"
+DISK="${DISK:-8}"
+IP="${IP:-dhcp}"
+GATEWAY="${GATEWAY:-}"
 REPO="${REPO:-SeZMehK/Telegarr}"
 MOUNT_HOST="${MOUNT_HOST:-}"
 MOUNT_CT="${MOUNT_CT:-}"
@@ -30,13 +37,25 @@ in_ct() { pct exec "$CTID" -- env LC_ALL=C.UTF-8 "$@"; }
 command -v pct >/dev/null || die "pct not found. Run this on the Proxmox host, not in a container"
 [[ -n "$MOUNT_HOST" && -n "$MOUNT_CT" ]] || die "set MOUNT_HOST and MOUNT_CT (see the top of this script)"
 [[ -d "$MOUNT_HOST" && -n "$(ls -A "$MOUNT_HOST")" ]] || die "$MOUNT_HOST is missing or empty. Is the share mounted?"
+[[ "$CORES" =~ ^[1-9][0-9]*$ ]] || die "CORES must be a whole number, such as 2"
+[[ "$MEMORY" =~ ^[1-9][0-9]*$ && "$MEMORY" -ge 256 ]] || die "MEMORY is in MB, without a unit, and at least 256. For 1 GB, use 1024"
+[[ "$DISK" =~ ^[1-9][0-9]*$ && "$DISK" -ge 4 ]] || die "DISK is in GB, without a unit, and at least 4"
+NET="name=eth0,bridge=$BRIDGE,ip=$IP"
+if [ "$IP" = dhcp ]; then
+  [ -z "$GATEWAY" ] || die "GATEWAY only works with a fixed IP. Set IP too, such as IP=192.0.2.10/24"
+else
+  v4='([0-9]{1,3}\.){3}[0-9]{1,3}'
+  [[ "$IP" =~ ^$v4/([1-9]|[12][0-9]|3[0-2])$ ]] || die "IP must be dhcp, or an address with its prefix, such as 192.0.2.10/24"
+  [[ "$GATEWAY" =~ ^$v4$ ]] || die "a fixed IP needs GATEWAY, usually your router's address, such as 192.0.2.1"
+  NET="$NET,gw=$GATEWAY"
+fi
 CTID="${CTID:-$(pvesh get /cluster/nextid | tr -d '"')}"
 
 if pct config "$CTID" >/dev/null 2>&1; then
   # Picking up an earlier run that stopped halfway
   pct config "$CTID" | grep -x "hostname: $CT_NAME" >/dev/null || die "ID $CTID is already in use"
   [ "$(pct status "$CTID")" = "status: running" ] || pct start "$CTID"
-  echo "==> Container $CTID ($CT_NAME) exists, continuing"
+  echo "==> Container $CTID ($CT_NAME) exists, continuing. Its size and network stay as they are"
 else
   if qm config "$CTID" >/dev/null 2>&1; then die "ID $CTID is already used by a VM"; fi
   pvesm status --storage "$STORAGE" >/dev/null 2>&1 || die "storage $STORAGE not found"
@@ -50,8 +69,8 @@ else
   pveam list "$TEMPLATE_STORAGE" | grep -F "$TEMPLATE" >/dev/null || pveam download "$TEMPLATE_STORAGE" "$TEMPLATE"
   echo "==> Creating container $CTID ($CT_NAME)"
   pct create "$CTID" "$TEMPLATE_STORAGE:vztmpl/$TEMPLATE" --hostname "$CT_NAME" --ostype debian \
-    --unprivileged 1 --features nesting=1 --cores 1 --memory 512 --swap 512 \
-    --rootfs "$STORAGE:8" --net0 "name=eth0,bridge=$BRIDGE,ip=dhcp" --timezone host \
+    --unprivileged 1 --features nesting=1 --cores "$CORES" --memory "$MEMORY" --swap 512 \
+    --rootfs "$STORAGE:$DISK" --net0 "$NET" --timezone host \
     --onboot 1 --mp0 "$MOUNT_HOST,mp=$MOUNT_CT"
   pct start "$CTID"
 fi

@@ -68,28 +68,25 @@ Put any of these in front of the Proxmox line, like the two paths:
 | `MOUNT_CT` | **Required** | Where the container sees that share. Use the same path as in your Radarr and Sonarr containers |
 | `CTID` | Next free ID | The container's ID |
 | `CT_NAME` | `telegarr` | The container's name |
+| `CORES` | `1` | Processor cores |
+| `MEMORY` | `512` | RAM in MB |
+| `DISK` | `8` | Disk size in GB. Videos go to your share, not here |
 | `STORAGE` | `local-lvm` | Proxmox storage for the container's disk |
 | `TEMPLATE_STORAGE` | `local` | Proxmox storage for the Debian template |
 | `BRIDGE` | `vmbr0` | Network bridge |
+| `IP` | `dhcp` | An address from your router, or a fixed one with its prefix, such as `192.0.2.10/24` |
+| `GATEWAY` | None | Your router's address. Required with a fixed `IP` |
 | `SHARE_GID` | None | If only a certain group can write to your share: that group's ID, as seen inside the container |
 | `REPO` | `SeZMehK/Telegarr` | Where to install from, if you use your own fork |
 
-For example, with your own ID and storage:
+For example, with your own ID, more memory and a fixed address:
 
 ```bash
-CTID=120 STORAGE=local-zfs MOUNT_HOST=/mnt/media MOUNT_CT=/mnt/media bash -c "$(wget -qO- https://raw.githubusercontent.com/SeZMehK/Telegarr/main/proxmox/create-lxc.sh)"
+CTID=120 MEMORY=1024 IP=192.0.2.10/24 GATEWAY=192.0.2.1 MOUNT_HOST=/mnt/media MOUNT_CT=/mnt/media bash -c "$(wget -qO- https://raw.githubusercontent.com/SeZMehK/Telegarr/main/proxmox/create-lxc.sh)"
 ```
 
-| The container gets | |
-|---|---|
-| System | Debian 13, unprivileged, with nesting on |
-| Processor and memory | 1 core, 512 MB RAM, 512 MB swap |
-| Disk | 8 GB. Videos go to your share, not here |
-| Network | An address from your router (DHCP). Web UI on port 8990 |
-| Start at boot | On |
-
-You can change the size, network and start at boot later in Proxmox, under the container's **Resources**, **Network** and
-**Options**.
+The container runs Debian 13, is unprivileged with nesting on, has 512 MB of swap, and starts at boot. You can change
+its size and network later in Proxmox, under **Resources** and **Network**. The web UI is on port 8990.
 
 ## A quick look
 
