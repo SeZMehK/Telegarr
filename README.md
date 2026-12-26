@@ -42,6 +42,7 @@ Telegram, index channels, or read your other chats. Use it for videos you have t
 **Everything else**
 
 - A web UI made for phones too, with posters, history, events and log files
+- A dark theme (Midgar) and a light one (Lifestream), or follow your device
 - Alerts in Discord or Home Assistant
 - Backup and restore, and an `update` command
 
@@ -49,6 +50,8 @@ Telegram, index channels, or read your other chats. Use it for videos you have t
 <img src="docs/attention.png" width="300" alt="Needs attention on a phone: a movie that isn't in Radarr yet, and one that is there already, with both copies compared">
 <img src="docs/add.png" width="300" alt="Adding a movie on a phone, with a preset or by choosing a folder">
 </p>
+
+![The same Activity page in Lifestream, the light theme](docs/lifestream.png)
 
 ## What you see in the channel
 
@@ -162,7 +165,7 @@ then run `systemctl restart telegarr`.
 | **Activity** | What's downloading, and the queue. Pause, cancel, or move a video to the top |
 | **Attention** | Videos that need a decision from you |
 | **History** | What you imported, cancelled or dismissed, with a search box and totals. Download any of it again: on a phone, tap the row first |
-| **Settings** | Apps, Downloads (free space and hours), Titles (presets and remembered names), Telegram, Connect (alerts), General (log level and backup) |
+| **Settings** | Apps, Downloads (free space and hours), Titles (presets and remembered names), Telegram, Connect (alerts), General (theme, log level and backup) |
 | **System** | Whether everything is connected, events, and log files to download |
 
 Buttons are icons. Point at one to see what it does, or hold it on a phone: that never presses it. On
