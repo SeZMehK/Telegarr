@@ -109,6 +109,13 @@ def test_download_again(ui):
     ui.run(steps)
 
 
+def test_state_is_sent_compressed(ui):
+    async def steps(c):
+        r = await c.get("/api/state", headers={"Accept-Encoding": "gzip"})
+        assert r.headers["Content-Encoding"] == "gzip" and "history" in await r.json()
+    ui.run(steps)
+
+
 def test_replacing_needs_a_clear_yes(ui):
     forward(ui, ui.d, 11, "Has File (2020).mkv")
 
@@ -203,6 +210,8 @@ def test_settings(ui):
         assert "secret-key" not in json.dumps(s) and [a["id"] for a in s["apps"]] == ["radarr", "sonarr"]
         old = {**s["apps"][0], "key": ""}
         assert (await post(c, "apps/test", **old))[1]["message"] == "Radarr 6 is connected and sees the folder."
+        status, out = await post(c, "apps", **{**old, "app_dir": "/media/One/"})
+        assert status == 400 and "library folders" in out["error"]     # it would mix with the library
         # The saved key is never sent to a new address, nor taken over by a new app
         for change in ({"url": "http://127.0.0.1:9"}, {"id": None, "name": "New"}):
             status, out = await post(c, "apps/test", **{**old, **change})

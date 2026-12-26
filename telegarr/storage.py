@@ -1,5 +1,4 @@
 """The download folders: preparing them, checking they are really there, tidying up."""
-import os
 import shutil
 import time
 from pathlib import Path
@@ -36,22 +35,24 @@ def prepare_folder(path):
     return None
 
 
-def tidy(bases):
-    """Remove per-video folders left empty for 30+ minutes. rmdir can't delete files."""
-    for base in map(Path, bases):
-        try:
-            folders = [d for d in base.iterdir() if d.is_dir() and d.name != INCOMING]
-        except OSError:
-            continue
-        for d in folders:
+def tidy(bases, names):
+    """Remove folders that Telegarr made for a video, once they are empty for 30+ minutes. Never looks at any other
+    folder, and rmdir can't delete files. Returns the names that are settled: their folder is gone."""
+    if not all(map(storage_ready, bases)):
+        return []
+    settled = []
+    for name in names:
+        there = False
+        for d in (Path(base) / name for base in bases):
             try:
-                if time.time() - d.stat().st_mtime > 1800:
-                    for root, _, files in os.walk(d, topdown=False):
-                        if files:
-                            break
-                        os.rmdir(root)
+                if d.is_dir() and time.time() - d.stat().st_mtime > 1800:
+                    d.rmdir()
             except OSError:
                 pass
+            there = there or d.is_dir()
+        if not there:
+            settled.append(name)
+    return settled
 
 
 def move_video(source, base, target):

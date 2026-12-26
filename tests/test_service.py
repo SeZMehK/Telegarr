@@ -279,15 +279,32 @@ def test_app_not_set_up(world):
     assert world.tg.downloads == 0
 
 
-def test_tidy_only_removes_empty_folders(world):
+def test_tidy_only_removes_its_own_empty_folders(world):
     base = Path(world.root / "movies")
-    for n in ("empty", "full"):
-        (base / n).mkdir()
+    for n in ("empty", "full", "new", "Watch", "Books/New"):
+        (base / n).mkdir(parents=True)
     (base / "full/keep.mkv").write_text("x")
-    for n in ("empty", "full", ".incoming"):
+    for n in ("empty", "full", "Watch", "Books/New", "Books"):
         os.utime(base / n, (0, 0))
-    storage.tidy([str(base)])
-    assert sorted(p.name for p in base.iterdir()) == [".incoming", ".telegarr-storage", "full"]
+    assert storage.tidy([str(base)], ["empty", "full", "new", "gone"]) == ["empty", "gone"]
+    assert sorted(p.name for p in base.iterdir()) == [".incoming", ".telegarr-storage", "Books", "Watch", "full", "new"]
+    assert (base / "Books/New").is_dir()
+    (base / ".telegarr-storage").unlink()                              # not mounted: nothing is settled
+    assert storage.tidy([str(base)], ["gone"]) == []
+
+
+def test_folders_it_made_are_remembered(world):
+    d, base = world.drop(), Path(world.root / "movies")
+    (base / "Known 2024").mkdir()                                      # somebody else's, with the same name
+    forward(world, d, 11, "Known 2024.mkv")
+    assert d.state.d["folders"] == []
+    os.utime(base / "Known 2024", (0, 0))
+    forward(world, d, 12, "Adventures 2026.mkv")
+    assert d.state.d["folders"] == ["Adventures 2026"] and (base / "Adventures 2026").is_dir()
+    os.utime(base / "Adventures 2026", (0, 0))
+    forward(world, d, 13, "Known Stuck 2024.mkv")                      # any next video tidies up
+    assert not (base / "Adventures 2026").exists() and (base / "Known 2024").is_dir()
+    assert "Adventures 2026" not in d.state.d["folders"]
 
 
 def test_setup_refuses_unmounted_parent(tmp_path):

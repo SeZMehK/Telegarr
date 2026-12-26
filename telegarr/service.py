@@ -97,6 +97,7 @@ class State:
         self.d.setdefault("paused", False)
         self.d.setdefault("front", [])       # videos moved to the top of the queue, first one first
         self.d.setdefault("again", [])       # videos asked for again: their messages can be older than the rest
+        self.d.setdefault("folders", [])     # folders we made for a video, to remove once they are empty
         self.d.setdefault("now", [])         # videos that don't wait for the download hours
         if "totals" not in self.d:           # sizes are only known from now on
             kinds = [x.get("kind", x["app"].lower()) for x in self.d["history"]]
@@ -472,6 +473,9 @@ class Drop:
         base = Path(app.local_dir)
         target = job.target(base)
         await self.wait_for_storage(base, job)
+        if job.stem not in self.state.d["folders"] and (target.exists() or not target.parent.exists()):
+            self.state.d["folders"].append(job.stem)
+            self.state.save()
         if target.exists():
             # Left from an earlier try: just import it
             if target.stat().st_size != job.size:
@@ -594,7 +598,10 @@ class Drop:
             finally:
                 self.active = None
             bases = [a.local_dir for a in self.apps]
-            await asyncio.to_thread(tidy, bases)
+            settled = await asyncio.to_thread(tidy, bases, list(self.state.d["folders"]))
+            if settled:
+                self.state.d["folders"] = [n for n in self.state.d["folders"] if n not in settled]
+                self.state.save()
             await asyncio.to_thread(drop_parts, bases, self.queued | {int(k) for k in self.state.d["attention"]})
 
     def held(self):
