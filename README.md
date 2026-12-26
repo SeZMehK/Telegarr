@@ -80,9 +80,7 @@ For example, with your own ID and storage:
 CTID=120 STORAGE=local-zfs MOUNT_HOST=/mnt/media MOUNT_CT=/mnt/media bash -c "$(wget -qO- https://raw.githubusercontent.com/SeZMehK/Telegarr/main/proxmox/create-lxc.sh)"
 ```
 
-**What the container gets:**
-
-| | |
+| The container gets | |
 |---|---|
 | System | Debian 13, unprivileged, with nesting on |
 | Processor and memory | 1 core, 512 MB RAM, 512 MB swap |
@@ -90,7 +88,8 @@ CTID=120 STORAGE=local-zfs MOUNT_HOST=/mnt/media MOUNT_CT=/mnt/media bash -c "$(
 | Network | An address from your router (DHCP). Web UI on port 8990 |
 | Start at boot | On |
 
-You can change these afterwards in Proxmox, under the container's **Resources**, **Network** and **Options**.
+You can change the size, network and start at boot later in Proxmox, under the container's **Resources**, **Network** and
+**Options**.
 
 ## A quick look
 
