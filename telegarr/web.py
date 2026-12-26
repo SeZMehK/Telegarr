@@ -85,6 +85,7 @@ class UI:
         self.posters = drop.posters if drop else Posters()
         self.sessions = Sessions()
         self.login_lock = asyncio.Lock()   # one password check at a time: they are slow on purpose
+        self.there, self.checked, self.checking = {}, 0, None      # app id -> does it answer?
 
     @property
     def drop(self):
@@ -111,6 +112,7 @@ class UI:
                 web.get("/api/telegram/channels", self.telegram_channels),
                 web.post("/api/telegram/channel", self.telegram_channel),
                 web.post("/api/cancel", self.cancel), web.post("/api/retry", self.retry),
+                web.post("/api/again", self.again),
                 web.post("/api/dismiss", self.dismiss), web.post("/api/pick", self.pick),
                 web.get("/api/library", self.library), web.get("/api/episodes", self.episodes),
                 web.get("/api/lookup", self.lookup), web.get("/api/poster", self.poster), web.get("/api/choices", self.choices), web.get("/api/recycles", self.recycles),
@@ -159,10 +161,28 @@ class UI:
 
     # ---------------- activity
 
+    async def reach(self):
+        async def ask(app):
+            try:
+                await asyncio.to_thread(check_app, app)
+                return app.id, True
+            except ValueError:
+                return app.id, False
+        self.there = dict(await asyncio.gather(*map(ask, self.apps)))
+        self.checked = time.monotonic()
+
+    def look(self):
+        """See which apps answer: once a minute, sooner while one is down, and only while the page is open."""
+        pause = 60 if all(self.there.get(a.id) for a in self.apps) else 15
+        if (not self.checking or self.checking.done()) and (not self.checked or time.monotonic() - self.checked > pause):
+            self.checking = asyncio.ensure_future(self.reach())
+
     async def state(self, request):
+        self.look()
         view = self.running.view() if self.running else {
             "active": None, "queue": [], "attention": [], "history": [], "totals": {"radarr": 0, "sonarr": 0, "bytes": 0, "since": None}, "held": None, "hours": None}
-        return web.json_response({**view, "apps": [{"id": a.id, "name": a.name, "kind": a.kind} for a in self.apps],
+        return web.json_response({**view, "apps": [{"id": a.id, "name": a.name, "kind": a.kind, "ok": self.there.get(a.id)}
+                                                   for a in self.apps],
                                   "channel": self.cfg.get("channel") or "", "version": __version__,
                                   "problem": self.problem,
                                   "connected": bool(self.running) and self.running.client.is_connected()})
@@ -174,6 +194,11 @@ class UI:
     async def retry(self, request):
         for mid in self.mids(await body(request)):
             await self.drop.retry(mid)
+        return web.json_response({"ok": True})
+
+    async def again(self, request):
+        b = await body(request)
+        await self.drop.redownload(b.get("at"), b.get("title"))
         return web.json_response({"ok": True})
 
     async def dismiss(self, request):
@@ -304,7 +329,7 @@ class UI:
             raise Refused(f"Pick one of {app.name}'s folders and quality profiles.")
         others = [p for p in self.cfg.get("presets") or [] if (p["app"], p["name"].lower()) != (app.id, name.lower())]
         if len(others) >= 50:
-            raise Refused("That's a lot of presets. Remove one first, under Settings > Apps.")
+            raise Refused("That's a lot of presets. Remove one first, under Settings > Titles.")
         self.store({**self.cfg, "presets": [*others, new]})
         return web.json_response(new)
 
@@ -358,6 +383,7 @@ class UI:
             self.running.hours = new.get("hours") or {}
             self.running.wake.set()
             self.running.min_free = new.get("min_free_gb", 20) * 1024**3
+        self.checked = 0                 # see whether the apps answer with the new settings
         log.info("Settings saved in the web UI")
 
     async def try_app(self, s):
@@ -512,7 +538,7 @@ class UI:
         return web.json_response(out)
 
     @staticmethod
-    def look(s):
+    def discord_look(s):
         look = {"username": str(s.get("username") or "").strip(), "avatar": str(s.get("avatar") or "").strip()}
         problem = notify.look_problem(**look)
         if problem:
@@ -547,7 +573,7 @@ class UI:
         event = {"event": "attention", "title": "Test from Telegarr", "video": "Example Movie (2024).mkv",
                  "message": "If you can read this, alerts work.", "app": "Radarr", "link": f"{link}/#attention" if link else ""}
         name = notify.SERVICES[service][0]
-        look = self.look(b) if service == "discord" else None
+        look = self.discord_look(b) if service == "discord" else None
         try:
             await asyncio.to_thread(notify.post, service, url, event, look)
         except OSError as e:
@@ -564,7 +590,7 @@ class UI:
             typed = bool(str(s.get("url") or "").strip())
             url = self.webhook(k, s) if s.get("on") is True or typed else old.get("url", "")
             new[k] = {"on": s.get("on") is True, "url": url, "triggers": triggers}
-        new["discord"].update(self.look(b["discord"]))
+        new["discord"].update(self.discord_look(b["discord"]))
         cfg = {**self.cfg, "connect": new, "link": self.link(b.get("link"))}
         write_private(CONFIG, cfg)
         self.cfg.update(cfg)
@@ -586,20 +612,20 @@ class UI:
                 detail, ok = f"Version {await asyncio.to_thread(check_app, app)}", True
             except ValueError as e:
                 detail, ok = str(e), False
-            checks.append({"name": name, "ok": ok, "detail": detail})
+            checks.append({"app": app.id, "name": name, "ok": ok, "detail": detail})
             if await asyncio.to_thread(storage_ready, app.local_dir):
                 free = (await asyncio.to_thread(shutil.disk_usage, app.local_dir)).free
-                checks.append({"name": f"{name} folder", "ok": free > min_free,
+                checks.append({"app": app.id, "name": f"{name} folder", "ok": free > min_free,
                                "detail": f"{free / 1024**3:,.0f} GB free. Downloads stop below "
                                          f"{min_free / 1024**3:,.0f} GB."})
             else:
-                checks.append({"name": f"{name} folder", "ok": False, "detail": f"{app.local_dir} isn't available"})
+                checks.append({"app": app.id, "name": f"{name} folder", "ok": False, "detail": f"{app.local_dir} isn't available"})
             if ok:
                 try:
                     kept = await asyncio.to_thread(app.recycles)
                 except (OSError, ValueError, AttributeError):
                     continue
-                checks.append({"name": f"{name} Recycling Bin", "ok": kept["bin"] or None, "detail":
+                checks.append({"app": app.id, "name": f"{name} Recycling Bin", "ok": kept["bin"] or None, "detail":
                                (f"Replaced files are kept for {kept['days']} days" if kept["days"] else "Replaced files are kept")
                                if kept["bin"] else f"Replaced files are deleted for good. Set a Recycling Bin in {KINDS[app.kind]} "
                                "under Settings > Media Management, with Show Advanced on."})

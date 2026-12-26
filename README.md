@@ -16,7 +16,7 @@ Telegram, index channels, or read your other chats. Use it for videos you have t
 > **Early version.** It works through your own Telegram account, so read [SECURITY.md](SECURITY.md)
 > before you install it.
 
-![The Activity page: one movie downloading, three videos waiting](docs/activity.png)
+![The Activity page: one movie downloading, three videos waiting, and what each one goes to](docs/activity.png)
 
 ## What it does
 
@@ -85,9 +85,9 @@ Then it downloads and imports. These wait under **Needs attention** in the web U
 
 Episodes of one show that need the same answer share a card, so you only answer once. When you pick the
 show for a name Telegarr didn't recognise, it remembers that for later episodes. You can make it forget
-under **Settings > Apps**.
+under **Settings > Titles**.
 
-If a title is too new to be listed anywhere, press **Keep checking**. Telegarr searches for it once a day
+If a title is too new to be listed anywhere, press the clock. Telegarr searches for it once a day
 and alerts you when you can add it. It never adds anything by itself.
 
 If the show is in Sonarr but the episode isn't listed yet, Telegarr looks again every 6 hours, and
@@ -96,7 +96,7 @@ downloads and imports it once it's there.
 **Automatic imports never replace a file you already have**, not even with a better one. Only you can
 do that, in the web UI, after a warning that also says whether you can get the old file back.
 
-**Dismiss** takes a video off the list. If it was already downloaded, Telegarr asks whether to delete the
+The X takes a video off the list. If it was already downloaded, Telegarr asks whether to delete the
 file too.
 
 If your only Radarr or Sonarr doesn't answer, the video is downloaded first and matched afterwards.
@@ -161,9 +161,22 @@ then run `systemctl restart telegarr`.
 |---|---|
 | **Activity** | What's downloading, and the queue. Pause, cancel, or move a video to the top |
 | **Attention** | Videos that need a decision from you |
-| **History** | What was imported, with a search box and totals |
-| **Settings** | Apps, download hours, presets, remembered names, Telegram, alerts, log level and backup |
+| **History** | What you imported, cancelled or dismissed, with a search box and totals. Download any of it again: on a phone, tap the row first |
+| **Settings** | Apps, Downloads (free space and hours), Titles (presets and remembered names), Telegram, Connect (alerts), General (log level and backup) |
 | **System** | Whether everything is connected, events, and log files to download |
+
+Buttons are icons. Point at one to see what it does, or hold it on a phone: that never presses it. On
+**Attention** you mostly use these:
+
+| Button | What it does |
+|---|---|
+| Check | Keeps the file you have |
+| Two red arrows | Replaces your file, after asking |
+| Plus | Adds the title to Radarr or Sonarr |
+| Books, or magnifier | Lets you choose the title yourself |
+| Clock | Keeps checking once a day until the title can be added |
+| Round arrow | Tries again |
+| X | Takes the video off the list |
 
 ## Alerts
 
@@ -224,11 +237,11 @@ addresses are left out, but file names, folders and local addresses aren't, so l
   so keep it private. Your Telegram sign-in and password aren't in it.
 - **Recycling Bin:** set one in Radarr and Sonarr (**Settings > Media Management**, with Show Advanced on).
   Otherwise a file you replace is gone for good.
-- **Unfinished downloads:** Telegarr keeps what it has and goes on from there, also after **Try again**.
+- **Unfinished downloads:** Telegarr keeps what it has and goes on from there, also when you try again.
   Cancel or dismiss a video to delete its unfinished part.
-- **Download hours:** set them under **Settings > Apps**. **Now** on the Activity page makes an exception.
+- **Download hours:** set them under **Settings > Downloads**. Play on a waiting video makes an exception.
 - **Free space:** downloads stop when less than 20 GB would be left. You can change that under
-  Settings in the web UI.
+  **Settings > Downloads**.
 
 ## Feedback
 

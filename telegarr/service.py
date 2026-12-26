@@ -12,7 +12,7 @@ from pathlib import Path
 from telethon import events, utils
 
 from . import __version__
-from .arr import KINDS, Arr, Ask, Attention, DownloadFailed
+from .arr import KINDS, Arr, Ask, Attention, DownloadFailed, cause
 from .config import INCOMING, MARKER, STATE, app_list, load_config, now_open, write_private
 from .importing import import_video, listed
 from .logs import Logs
@@ -30,7 +30,8 @@ SPEED_WINDOW = 15                  # seconds the shown download speed is average
 WATCH_EVERY = 24 * 3600            # seconds between searches for a title that isn't listed yet
 UNLISTED_EVERY = 6 * 3600          # and between looks for an episode that Sonarr doesn't list yet
 PROGRESS = 32 * 1024**2            # a try that got this much further doesn't count as failed
-HISTORY = 500                      # how many imports to remember
+HISTORY = 500                      # how many videos to remember
+LOOK_BACK = 3000                   # how many messages to go through for a video from an older version
 
 log = logging.getLogger("telegarr")
 
@@ -95,6 +96,7 @@ class State:
         self.d.setdefault("names", {})       # show name in file names -> the show a person picked for it
         self.d.setdefault("paused", False)
         self.d.setdefault("front", [])       # videos moved to the top of the queue, first one first
+        self.d.setdefault("again", [])       # videos asked for again: their messages can be older than the rest
         self.d.setdefault("now", [])         # videos that don't wait for the download hours
         if "totals" not in self.d:           # sizes are only known from now on
             kinds = [x.get("kind", x["app"].lower()) for x in self.d["history"]]
@@ -112,7 +114,7 @@ class State:
     def use_channel(self, channel_id, latest):
         """Message numbers only mean something within one channel, so a new channel starts fresh."""
         if self.d["channel"] not in (None, channel_id):
-            self.d.update(baseline=None, done=[], status={}, attention={}, choices={}, front=[], now=[])
+            self.d.update(baseline=None, done=[], status={}, attention={}, choices={}, front=[], now=[], again=[])
         self.d["channel"] = channel_id
         if self.d["baseline"] is None:
             self.d["baseline"] = latest
@@ -126,7 +128,7 @@ class State:
     def finish(self, mid):
         self.d["done"].append(mid)
         self.d["choices"].pop(str(mid), None)
-        for k in ("front", "now"):
+        for k in ("front", "now", "again"):
             self.d[k] = [i for i in self.d[k] if i != mid]
         if str(mid) not in self.d["attention"]:      # otherwise its message will be updated later
             self.d["status"].pop(str(mid), None)
@@ -136,6 +138,17 @@ class State:
 def title_of(ids):
     """The movie or show in {"movie": 1} or {"show": 1, "episodes": [2]}."""
     return ids.get("movie") or ids.get("show")
+
+
+def likely_title(stem):
+    """What to call a video that was never matched: "Some Show S01E02" or "Some Movie (2024)"."""
+    name = strip_tags(stem)
+    ep, movie = re.search(r"(?i)(?<![a-z0-9])s(\d{1,2})[ ._-]*e(\d{1,4})(?!\d)", name), MOVIE.search(name)
+    if ep:
+        return f"{guess_title(stem)} S{int(ep[1]):02}E{int(ep[2]):02}"
+    if is_episode(stem):
+        return stem
+    return guess_title(stem) + (f" ({movie['y']})" if movie else "")
 
 
 def poster_of(a):
@@ -217,7 +230,7 @@ class Drop:
             log.warning("Couldn't post status: %s", e)
 
     async def enqueue(self, msg):
-        if (msg.id <= self.state.d["baseline"] or msg.id in self.state.d["done"]
+        if (msg.id <= self.state.d["baseline"] and msg.id not in self.state.d["again"] or msg.id in self.state.d["done"]
                 or msg.id in self.queued):
             return
         name = target_name(msg)
@@ -253,7 +266,7 @@ class Drop:
                     await self.identify(job)
                 except (OSError, ValueError) as e:
                     if len([a for a in self.apps if a.kind == job.kind]) != 1:
-                        raise Attention(f"Couldn't check your libraries ({e}). Try again when they're all running.") from e
+                        raise Attention(f"Couldn't check your libraries ({cause(e)}). Try again when they're all running.") from e
                     # Only one place it can go, so download now and match it afterwards
                     log.warning("Couldn't check the library for %s, downloading first", job.stem)
                 job.task = None
@@ -288,6 +301,7 @@ class Drop:
             if not job.cancelled:
                 raise                                # Telegarr itself is stopping
             log.info("Cancelled: %s", job.stem)
+            self.note(job, "cancelled")
             await self.say(job.id, f"Cancelled: {job.stem}")
         except Attention as e:
             await self.needs_attention(job, e)
@@ -304,6 +318,12 @@ class Drop:
         msgs = await self.client.get_messages(self.channel, limit=500, min_id=self.state.d["baseline"])
         for m in reversed(msgs):
             await self.enqueue(m)
+        older = [i for i in self.state.d["again"] if i not in self.queued and str(i) not in self.state.d["attention"]]
+        for mid, m in zip(older, await self.client.get_messages(self.channel, ids=older) if older else []):
+            if m and m.media:
+                await self.enqueue(m)
+            else:                                    # deleted meanwhile
+                self.state.finish(mid)
 
     async def poll(self):
         while True:
@@ -392,7 +412,7 @@ class Drop:
                     pass
                 if attempt <= ATTEMPTS:
                     await asyncio.sleep(20 * attempt)
-        raise DownloadFailed(f"Download failed after {ATTEMPTS} tries. Press Try again, or forward it again.")
+        raise DownloadFailed(f"Download failed after {ATTEMPTS} tries. Try again, or forward it again.")
 
     async def go_on(self, message, part, start, size, progress):
         """The rest of a file, from a whole piece on."""
@@ -445,7 +465,7 @@ class Drop:
     @staticmethod
     def no_answer(app, e):
         return (f"{app.name} didn't answer properly ({e}). The file is safe. "
-                "Use Try again, or forward the video again; it won't download twice.")
+                "Try again, or forward the video again; it won't download twice.")
 
     async def place(self, job, app):
         """Get the video into this app's download folder. Returns False if the message is gone."""
@@ -485,11 +505,27 @@ class Drop:
                 break
         await self.imported(job, app, label, c["how"])
 
+    def record(self, job, title, app, kind, how, **more):
+        """One more line in the history. msg and channel are where the video can be found again."""
+        self.state.d["history"].insert(0, {
+            "title": title, "app": app.name if app else KINDS[kind], "kind": kind, "how": how, "app_id": app.id if app else None,
+            "title_id": title_of(job.choice["ids"]) if job.choice else None, "file": job.stem + job.ext, "at": time.time(),
+            "size": job.size, "msg": job.id, "channel": self.state.d["channel"], **more})
+
+    def note(self, job, result, title=None, app_id=None, kind=None):
+        """A video that a person took off the queue or the list."""
+        c = job.choice or {}
+        app = next((a for a in self.apps if a.id == (c.get("app") or app_id)), None)
+        kind = app.kind if app else kind or job.kind
+        app = app or next((a for a in self.apps if a.kind == kind), None)
+        self.record(job, title or c.get("label") or likely_title(job.stem), app, kind, result.capitalize(), result=result,
+                    **({"ids": c["ids"]} if c.get("picked") else {}))
+        self.state.save()
+
     async def imported(self, job, app, label, how):
         log.info("Imported [%s]: %s", app.name, label)
-        self.state.d["history"].insert(0, {"title": label, "app": app.name, "kind": app.kind, "how": how,
-                                           "app_id": app.id, "title_id": title_of(job.choice["ids"]),
-                                           "file": job.stem + job.ext, "at": time.time(), "size": job.size})
+        c = job.choice
+        self.record(job, label, app, app.kind, how, **({"ids": c["ids"]} if c.get("picked") else {}))
         self.state.d["totals"][app.kind] += 1
         self.state.d["totals"]["bytes"] += job.size
         # Earlier tries with the same file are settled too
@@ -631,7 +667,7 @@ class Drop:
             if found and waiting:
                 title = found["title"] + (f" ({found['year']})" if found["year"] else "")
                 log.info("%s can be found now", title)
-                where = f"is in {app.name} now. Press Try again." if found["in_library"] else f"can be added to {app.name} now."
+                where = f"is in {app.name} now. Try again to import it." if found["in_library"] else f"can be added to {app.name} now."
                 self.notifier.event("attention", "Found it", title, f"{title} {where}", app.name,
                                     self.picture(poster_of({"found": {**found, "app": app_id}}), found))
 
@@ -753,6 +789,7 @@ class Drop:
             if job.id == mid:
                 self.pending.remove(job)
                 log.info("Removed from the queue: %s", job.stem)
+                self.note(job, "cancelled")
                 await self.say(mid, f"Cancelled: {job.stem}")
                 self.state.finish(mid)
                 self.queued.discard(mid)
@@ -779,6 +816,7 @@ class Drop:
         """Take it out of the list of waiting videos, back to the queue."""
         del self.state.d["attention"][str(mid)]
         self.state.d["done"] = [i for i in self.state.d["done"] if i != mid]
+        self.state.d["again"].append(mid)
         self.state.save()
 
     async def retry(self, mid):
@@ -808,7 +846,57 @@ class Drop:
         self.state.d["status"].pop(str(mid), None)
         self.state.save()
         log.info("Dismissed: %s", a["stem"])
+        self.note(Job(mid, a["stem"], a["ext"], a["size"]), "dismissed", (a.get("match") or {}).get("label"), a["app"], a["kind"])
         return gone
+
+    async def redownload(self, at, title):
+        """Something from the history once more, as if it was forwarded again. So it never replaces a file by itself."""
+        x = next((x for x in self.state.d["history"] if x["at"] == at and x["title"] == title), None)
+        if not x:
+            raise Refused("That isn't in the history any more.")
+        if x.get("channel") not in (None, self.state.d["channel"]):
+            raise Refused("It came from a channel that Telegarr doesn't watch any more. Forward the video to your channel instead.")
+        msg = await self.message_of(x)
+        name = msg and target_name(msg)
+        if not name:
+            raise Refused("The video wasn't found in your channel, so it can't be downloaded again. Forward it once more.")
+        mid = msg.id
+        if mid in self.queued:
+            raise Refused("It's already in the queue.")
+        if str(mid) in self.state.d["attention"] or mid in self.busy:
+            raise Refused("It's already waiting under Attention.")
+        for app in self.apps:
+            app.forget()                             # its file may have been deleted a moment ago
+        job, app = Job(mid, *name, msg.file.size), next((a for a in self.apps if a.id == x.get("app_id")), None)
+        self.queued.add(mid)                         # a second press finds it there
+        self.state.d["done"] = [i for i in self.state.d["done"] if i != mid]
+        self.state.d["again"].append(mid)            # still known after a restart
+        self.state.save()
+        log.info("Asked for again: %s", job.stem)
+        if x.get("ids") and app:                     # a person picked the title, so its name alone isn't enough
+            try:
+                match = await asyncio.to_thread(describe, app, x["ids"])
+                refuse_replacing(match, size_text(job.size))
+                job.choice = {"app": app.id, "ids": match.ids, "label": match.label, "how": "You picked it", "picked": True}
+                self.state.d["choices"][str(mid)] = job.choice
+                self.state.save()
+            except Ask as e:
+                await self.needs_attention(job, e)
+                return self.close(job)
+            except (OSError, ValueError, Attention) as e:
+                log.info("Couldn't use the title from last time: %s", e)
+        await self.add(job)
+
+    async def message_of(self, x):
+        if x.get("msg"):
+            msg = await self.client.get_messages(self.channel, ids=x["msg"])
+            return msg if msg and msg.media else None
+        # Before 0.12.0 the message wasn't noted. The newest one with that file name is it
+        async for msg in self.client.iter_messages(self.channel, limit=LOOK_BACK):
+            name = target_name(msg)
+            if name and "".join(name) == x["file"] and x.get("size") in (None, msg.file.size):
+                return msg
+        return None
 
     async def pick(self, mid, app_id, ids, replace=False):
         """Take a waiting video as what the person chose. Raises Ask unless they agreed to replace a file."""

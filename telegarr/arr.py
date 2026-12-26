@@ -127,6 +127,14 @@ class Arr:
                         f"Check System > Logs in {self.name}.")
 
 
+def cause(e):
+    """What went wrong with a connection, without the code around it: "Connection refused"."""
+    if isinstance(e, urllib.error.HTTPError):
+        return str(e)
+    reason = getattr(e, "reason", e)
+    return getattr(reason, "strerror", None) or str(reason)
+
+
 def check_app(app):
     """Connection test. Returns the app's version, or raises ValueError with what's wrong."""
     try:
@@ -134,7 +142,7 @@ def check_app(app):
     except urllib.error.HTTPError as e:
         raise ValueError(f"{app.name} answered with error {e.code}" + (": wrong API key." if e.code == 401 else ".")) from e
     except (OSError, ValueError) as e:
-        raise ValueError(f"Couldn't reach {app.name}: {e}") from e
+        raise ValueError(f"Couldn't reach {app.name}: {cause(e)}") from e
     if not isinstance(status, dict) or status.get("appName") != KINDS[app.kind]:
         found = status.get("appName") if isinstance(status, dict) else None
         raise ValueError(f"That's {found or 'something else'}, not {KINDS[app.kind]}.")

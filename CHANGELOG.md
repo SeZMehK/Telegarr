@@ -2,6 +2,22 @@
 
 Version format: MAJOR.MINOR.PATCH. Every update gets a new number.
 
+## 0.12.0 — 2026-12-26
+- **A new look**, for phones and computers. Posters bring the color, and each Radarr and Sonarr has a lit
+  name tag, so you see at a glance where a video goes
+- **Buttons are icons.** Point at one to see what it does, or hold it on a phone. Holding never presses it
+- **Menus:** on a computer, Settings and System open a list in the side menu, which stays in view while the
+  page scrolls. On a phone, the tabs are at the bottom, and each part of Settings and System has its own page
+- **Settings** has separate pages for Downloads and Titles (presets and remembered names)
+- **Offline apps** show in the side menu, or at the top on a phone. Telegarr checks once a minute, only while
+  the page is open
+- **History** is grouped by day. Tap a row to see the original file name
+- **Cancelled and dismissed videos** are in History too. They don't count in the totals
+- **Download again** from History (on a phone, tap the row first). It goes through the same check as a new video, so a file you already have
+  is never replaced without asking you. The video must still be in your Telegram channel
+- **Adding a title** with a preset shows its folder, quality and tags first
+- Clearer messages when an app can't be reached
+
 ## 0.11.1 — 2026-12-25
 - Discord alerts show the Telegarr logo beside its name by themselves, like Radarr's and Sonarr's. The "Use
   the Telegarr logo" button is gone

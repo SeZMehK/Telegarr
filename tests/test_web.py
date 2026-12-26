@@ -88,6 +88,23 @@ def test_pick_a_movie(ui):
     assert ui.tg.last(11) == "Imported: Adventures (2026) (you picked it)"
 
 
+def test_download_again(ui):
+    forward(ui, ui.d, 11, "Nope (2021).mkv")
+
+    async def steps(c):
+        await post(c, "dismiss", ids=[11])
+        x = (await (await c.get("/api/state")).json())["history"][0]
+        assert (x["title"], x["result"]) == ("Nope (2021)", "dismissed")
+        for wrong in ({}, {"at": "x", "title": []}, {"at": x["at"], "title": "Other"}):
+            assert (await post(c, "again", **wrong))[0] == 400
+        assert await post(c, "again", at=x["at"], title=x["title"]) == (200, {"ok": True})
+        await settle(ui.d)
+        s = await (await c.get("/api/state")).json()
+        assert [a["reason"] for a in s["attention"]] == ["missing"]
+        assert (await post(c, "again", at=x["at"], title=x["title"]))[0] == 400     # it's already waiting
+    ui.run(steps)
+
+
 def test_replacing_needs_a_clear_yes(ui):
     forward(ui, ui.d, 11, "Has File (2020).mkv")
 
@@ -214,12 +231,37 @@ def test_several_apps(ui):
         assert extra not in ("radarr", "sonarr") and [a.id for a in ui.d.apps] == ["radarr", "sonarr", extra]
         await post(c, "apps", id=extra, name="Four K", url=more.url, key="", local_dir=new["local_dir"], app_dir="/app/extra")
         state = await (await c.get("/api/state")).json()
-        assert state["apps"][2] == {"id": extra, "name": "Four K", "kind": "radarr"}
+        assert {k: v for k, v in state["apps"][2].items() if k != "ok"} == {"id": extra, "name": "Four K", "kind": "radarr"}
         ui.d.pending.append(service.Job(1, "x", ".mkv", 1, {"app": extra}))
         assert (await post(c, "apps/delete", id=extra))[0] == 400      # still in use
         ui.d.pending.clear()
         assert (await post(c, "apps/delete", id=extra))[0] == 200 and len(ui.d.apps) == 2
         assert (await post(c, "apps/delete", id=extra))[0] == 400
+    ui.run(steps)
+
+
+def test_which_apps_answer(ui, monkeypatch):
+    asked = []
+    real = web.check_app
+    monkeypatch.setattr(web, "check_app", lambda app: asked.append(app.id) or real(app))
+
+    async def steps(c):
+        async def seen(want):
+            for _ in range(300):
+                got = {a["id"]: a["ok"] for a in (await (await c.get("/api/state")).json())["apps"]}
+                if got == want:
+                    return True
+                await real_sleep(0.01)
+            return got
+        assert {a["ok"] for a in (await (await c.get("/api/state")).json())["apps"]} == {None}     # it doesn't wait for them
+        assert await seen({"radarr": True, "sonarr": True}) is True
+        assert sorted(asked) == ["radarr", "sonarr"]                  # not again with every look at the page
+        ui.d.apps[1].url = "http://127.0.0.1:9"
+        c.app[web.UI_KEY].checked -= 61
+        assert await seen({"radarr": True, "sonarr": False}) is True
+        checks = (await (await c.get("/api/system")).json())["checks"]
+        assert {x["name"]: x.get("app") for x in checks}["Sonarr folder"] == "sonarr"
+        assert [x["ok"] for x in checks if x["name"] == "Sonarr"] == [False]
     ui.run(steps)
 
 

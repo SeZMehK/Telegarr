@@ -74,6 +74,13 @@ def fill(ui):
     forward(ui, ui.d, 11, "Known 2024.mkv")
 
 
+def test_history_keeps_what_downloading_again_needs():
+    x = {"title": "A", "app": "Radarr", "kind": "radarr", "how": "Cancelled", "file": "a.mkv", "at": 1}
+    more = {"result": "cancelled", "msg": 5, "channel": -100}
+    assert backup.read_import({**x, **more}) == {**x, **more}
+    assert backup.read_import({**x, "result": "<b>", "msg": "5", "channel": -100}) == x
+
+
 def test_backup_and_restore(ui):
     fill(ui)
     before = copy.deepcopy({k: v for k, v in ui.cfg.items()})

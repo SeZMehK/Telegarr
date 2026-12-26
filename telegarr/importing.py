@@ -102,7 +102,7 @@ def add_title(app, key, folder, profile, monitor="none", series_type="standard",
         x = show_details(app, key)
         if not x:
             raise NotReady(f"{app.name} finds this show by name, but can't load it yet. Its TheTVDB entry is probably "
-                           "still waiting for approval. Press Keep checking, and Telegarr alerts you when it can be added.")
+                           "still waiting for approval. Press the clock to keep checking, and Telegarr alerts you when it can be added.")
         body = {**x, "monitored": monitor != "none", "seasonFolder": True, "seriesType": series_type,
                 "monitorNewItems": "none" if monitor == "none" else "all",
                 "addOptions": {"monitor": monitor, "searchForMissingEpisodes": False, "searchForCutoffUnmetEpisodes": False}}

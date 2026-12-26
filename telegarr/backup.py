@@ -85,6 +85,10 @@ def read_import(x):
         out.update(app_id=x["app_id"][:40], title_id=x["title_id"])
     if isinstance(x.get("size"), int):
         out["size"] = x["size"]
+    if x.get("result") in ("cancelled", "dismissed"):
+        out["result"] = x["result"]
+    if isinstance(x.get("msg"), int) and isinstance(x.get("channel"), int):
+        out.update(msg=x["msg"], channel=x["channel"])
     return out
 
 
