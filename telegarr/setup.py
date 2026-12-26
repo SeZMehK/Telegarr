@@ -109,7 +109,8 @@ async def setup():
         raise SystemExit("Telegarr needs at least one of Radarr or Sonarr.")
 
     print("\n--- Telegram ---")
-    print("Get your own api_id and api_hash at https://my.telegram.org (API development tools).")
+    print("Get your own api_id and api_hash at https://my.telegram.org/apps. The steps are at")
+    print("https://github.com/SeZMehK/Telegarr/blob/main/docs/INSTALL.md#get-your-api_id-and-api_hash")
     while True:
         api_id = str(ask("api_id", cfg.get("api_id")))
         if api_id.isdigit():

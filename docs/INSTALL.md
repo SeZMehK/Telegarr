@@ -6,8 +6,7 @@
 - A folder that both Telegarr and Radarr/Sonarr can read and write
 - A **private channel** in Telegram, created by you, with no other admins. Telegarr can make one for you.
   A group won't work.
-- Your own `api_id` and `api_hash` from [my.telegram.org](https://my.telegram.org), under
-  **API development tools**
+- Your own `api_id` and `api_hash` from Telegram. They're free, and [the steps are below](#get-your-api_id-and-api_hash)
 
 ## Proxmox
 
@@ -45,10 +44,27 @@ bash /opt/telegarr/src/install.sh
 telegarr password
 ```
 
+## Get your api_id and api_hash
+
+They let your own copy of Telegarr connect to Telegram. You only do this once.
+
+1. Open [my.telegram.org/apps](https://my.telegram.org/apps) and enter your phone number with the country code.
+2. Type in the code you get. It comes as a message in your Telegram app, not as a text message.
+3. If you see a menu, choose **API development tools**.
+4. For **App title** and **Short name**, enter the same simple word: 5 to 32 letters, without spaces. Leave the
+   URL empty, and pick any platform.
+5. Press **Create application**. Keep the page open: you need **App api_id** and **App api_hash** in the next part.
+
+**Does it only say ERROR?** Telegram's form often doesn't say what's wrong. Try another word, turn off your VPN, or
+use a private window or another device.
+
+Keep the code and the `api_hash` to yourself, like a password. Each phone number gets one `api_id`, so if you
+already have one, the page shows it, and you can use it here too.
+
 ## First setup
 
 1. **Sign in.** Open the address it shows, such as `http://192.0.2.10:8990`. On a phone, use **Add to Home screen**.
-2. **Telegram.** Under **Settings > Telegram**, enter your `api_id` and `api_hash`, scan the QR code with your
+2. **Telegram.** Under **Settings > Telegram**, enter your `api_id` and `api_hash` ([how to get them](#get-your-api_id-and-api_hash)), scan the QR code with your
    phone, and pick your channel or let Telegarr make one.
 3. **Apps.** Under **Settings > Apps**, add your Radarr and Sonarr. Their API key is under
    **Settings > General** in each. Give Telegarr its own download folder, not one of your library folders.

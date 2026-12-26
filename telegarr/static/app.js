@@ -830,6 +830,23 @@ async function telegram() {
   }
 }
 
+// For people who do this for the first time. docs/INSTALL.md has the same steps
+function apiSteps() {
+  return [h("h3", {}, "1. Get your api_id and api_hash"),
+    h("p", {class: "soft"}, "They let your own copy of Telegarr connect to Telegram. They're free, and you only do this once."),
+    h("ol", {class: "steps"},
+      h("li", {}, "Open ", h("a", {href: "https://my.telegram.org/apps", target: "_blank", rel: "noopener noreferrer"}, "my.telegram.org/apps"),
+        " and enter your phone number with the country code."),
+      h("li", {}, "Type in the code you get. It comes as a message in your Telegram app, not as a text message."),
+      h("li", {}, "If you see a menu, choose ", h("strong", {}, "API development tools"), "."),
+      h("li", {}, "For ", h("strong", {}, "App title"), " and ", h("strong", {}, "Short name"),
+        ", enter the same simple word: 5 to 32 letters, without spaces. Leave the URL empty, and pick any platform."),
+      h("li", {}, "Press ", h("strong", {}, "Create application"), ", and copy ", h("strong", {}, "App api_id"), " and ", h("strong", {}, "App api_hash"), " into the boxes below.")),
+    h("p", {class: "soft"}, "Does it only say ERROR? Try another word, turn off your VPN, or use a private window or another device. Keep the code and the api_hash to yourself."),
+    h("h3", {}, "2. Sign in"),
+    h("p", {class: "soft"}, "Enter both, then press the button for a QR code to scan with your phone.")];
+}
+
 function drawTelegram(s) {
   const cancel = ib("close", "Cancel", {onclick: async () => { await post(() => api("telegram/cancel", {})); telegram(); }});
   if (s.stage === "scan") return body(h("section", {class: "panel"}, h("h2", {}, "Scan to sign in"),
@@ -868,7 +885,7 @@ function drawTelegram(s) {
         }})), switcher),
     h("section", {class: "panel"}, h("h2", {}, s.signed_in ? "Use another account" : "Sign in to Telegram"),
       s.signed_in ? h("p", {class: "soft"}, "Your current sign-in keeps working until the new one is finished. Your saved API info works for any account.")
-        : h("p", {class: "soft"}, "Get your own api_id and api_hash at my.telegram.org, under API development tools. You only need to do this once. Then press the button for a QR code to scan."),
+        : s.has_hash ? h("p", {class: "soft"}, "Your API info is saved. Press the button for a QR code to scan with your phone.") : apiSteps(),
       h("div", {class: "grid"}, idL, hashL), h("div", {class: "acts"}, signIn)));
 }
 

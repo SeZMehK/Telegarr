@@ -2,6 +2,10 @@
 
 Version format: MAJOR.MINOR.PATCH. Every update gets a new number.
 
+## 0.14.1 — 2026-12-26
+- **Easier first sign-in:** Settings > Telegram shows step by step how to get your `api_id` and `api_hash`, with a
+  link to the right page and what to do when Telegram's form only says ERROR
+
 ## 0.14.0 — 2026-12-26
 - **Username:** the web UI asks for a username and a password. **After this update your username is `admin`.**
   Run `telegarr password` to choose another one. You can keep your password by pressing Enter
