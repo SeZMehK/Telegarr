@@ -156,17 +156,24 @@ def test_damaged_backups_change_nothing(ui):
 
 def test_a_long_history_fits(ui):
     fill(ui)
-    ui.d.state.d["history"] = [{**ui.d.state.d["history"][0], "title": "T" * 200, "file": "f" * 200, "at": i} for i in range(500)]
+    ui.d.state.d["history"] = [{**ui.d.state.d["history"][0], "title": "T" * 200, "file": "f" * 200, "at": i} for i in range(5000)]
+    ui.d.state.d["keep"] = 5000
 
     async def steps(c):
         _, data = await post(c, "backup", password=PASSWORD)
-        assert len(json.dumps(data)) > 200_000 and (await post(c, "restore", **data))[0] == 200
+        assert len(json.dumps(data)) > 2_000_000 and data["keep"] == 5000
+        ui.d.keep(100)
+        assert (await post(c, "restore", **data))[0] == 200
+        assert ui.d.state.d["keep"] == 5000 and len(ui.d.state.d["history"]) == 5000
+        assert (await post(c, "restore", **{**data, "keep": 5001}))[0] == 400
+        del data["keep"]                                               # from before 0.15.0: stays as it was
+        assert (await post(c, "restore", **data))[0] == 200 and ui.d.state.d["keep"] == 5000
     ui.run(steps)
 
 
 @pytest.mark.parametrize("more", [True, False])
 def test_totals_after_a_restore(more):
-    state = {"names": {}, "history": [], "totals": {"radarr": 5, "sonarr": 0, "bytes": 5, "since": None}}
+    state = {"names": {}, "history": [], "keep": 500, "totals": {"radarr": 5, "sonarr": 0, "bytes": 5, "since": None}}
     theirs = {"radarr": 9 if more else 1, "sonarr": 0, "bytes": 1, "since": 3}
     backup.merge(state, {"names": {}, "history": [], "totals": theirs})
     assert state["totals"]["radarr"] == (9 if more else 5)

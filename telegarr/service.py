@@ -30,7 +30,8 @@ SPEED_WINDOW = 15                  # seconds the shown download speed is average
 WATCH_EVERY = 24 * 3600            # seconds between searches for a title that isn't listed yet
 UNLISTED_EVERY = 6 * 3600          # and between looks for an episode that Sonarr doesn't list yet
 PROGRESS = 32 * 1024**2            # a try that got this much further doesn't count as failed
-HISTORY = 500                      # how many videos to remember
+HISTORY = 500                      # how many videos to remember, unless a person chooses otherwise
+MOST = 5000                        # the page loads them all at once
 LOOK_BACK = 3000                   # how many messages to go through for a video from an older version
 
 log = logging.getLogger("telegarr")
@@ -93,6 +94,7 @@ class State:
         self.d.setdefault("attention", {})   # message id -> what needs a person
         self.d.setdefault("choices", {})     # message id -> what a person picked, until it is imported
         self.d.setdefault("history", [])     # newest first
+        self.d.setdefault("keep", HISTORY)   # and how many of them
         self.d.setdefault("names", {})       # show name in file names -> the show a person picked for it
         self.d.setdefault("paused", False)
         self.d.setdefault("front", [])       # videos moved to the top of the queue, first one first
@@ -123,7 +125,7 @@ class State:
 
     def save(self):
         self.d["done"] = sorted(set(self.d["done"]))[-2000:]
-        self.d["history"] = self.d["history"][:HISTORY]
+        self.d["history"] = self.d["history"][:self.d["keep"]]
         write_private(STATE, self.d)
 
     def finish(self, mid):
@@ -597,12 +599,16 @@ class Drop:
                     self.close(job)
             finally:
                 self.active = None
-            bases = [a.local_dir for a in self.apps]
-            settled = await asyncio.to_thread(tidy, bases, list(self.state.d["folders"]))
-            if settled:
-                self.state.d["folders"] = [n for n in self.state.d["folders"] if n not in settled]
-                self.state.save()
-            await asyncio.to_thread(drop_parts, bases, self.queued | {int(k) for k in self.state.d["attention"]})
+            await self.clean_up()
+
+    async def clean_up(self):
+        """After each video: empty folders we made, and unfinished downloads that nothing needs any more."""
+        bases = [a.local_dir for a in self.apps]
+        settled = await asyncio.to_thread(tidy, bases, list(self.state.d["folders"]))
+        if settled:
+            self.state.d["folders"] = [n for n in self.state.d["folders"] if n not in settled]
+            self.state.save()
+        await asyncio.to_thread(drop_parts, bases, self.queued | {int(k) for k in self.state.d["attention"]})
 
     def held(self):
         """Why no download may start right now: "paused", "hours" or None."""
@@ -765,6 +771,17 @@ class Drop:
             self.state.d["names"][key] = {"name": show_name(stem)[0], "app": app.id, "show": show, "title": title,
                                           "at": time.time()}
             log.info("Remembered: %s is %s", show_name(stem)[0], title)
+
+    def keep(self, count):
+        """How many videos the history holds. The oldest ones above that are gone right away. Returns how many."""
+        if type(count) is not int or not 1 <= count <= MOST:
+            raise Refused(f"Enter a whole number from 1 to {MOST:,}.")
+        before = len(self.state.d["history"])
+        self.state.d["keep"] = count
+        self.state.save()
+        gone = before - len(self.state.d["history"])
+        log.info("The history keeps %d videos now%s", count, f", so the oldest {gone} were removed from it" if gone else "")
+        return gone
 
     def forget_name(self, key):
         if not self.state.d["names"].pop(key, None):
@@ -980,7 +997,7 @@ class Drop:
                 "queue": [{**show(j), "now": j.id in self.state.d["now"]} for j in self.pending + self.checking],
                 "held": self.held(), "hours": self.hours if self.hours.get("on") else None,
                 "attention": sorted(waiting, key=lambda a: -a["at"]),
-                "history": self.state.d["history"], "totals": self.state.d["totals"]}
+                "history": self.state.d["history"], "keep": self.state.d["keep"], "totals": self.state.d["totals"]}
 
 
 def make_apps(cfg):
