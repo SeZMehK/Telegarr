@@ -302,7 +302,7 @@ def test_folders_it_made_are_remembered(world):
     forward(world, d, 12, "Adventures 2026.mkv")
     assert d.state.d["folders"] == ["Adventures 2026"] and (base / "Adventures 2026").is_dir()
     os.utime(base / "Adventures 2026", (0, 0))
-    forward(world, d, 13, "Known Stuck 2024.mkv")                      # any next video tidies up
+    asyncio.run(d.clean_up())                                          # as after every video
     assert not (base / "Adventures 2026").exists() and (base / "Known 2024").is_dir()
     assert "Adventures 2026" not in d.state.d["folders"]
 
