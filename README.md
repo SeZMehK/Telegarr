@@ -22,7 +22,7 @@ search Telegram, index channels, or read your other chats. Use it for videos you
 
 ![A tour of Telegarr: Activity, Needs attention, adding a movie, History, and the two themes](docs/tour.gif)
 
-**[Install](#install-in-one-line)** · **[First setup](docs/INSTALL.md#first-setup)** · **[Using it](docs/USING.md)** · **[Alerts](docs/ALERTS.md)** · **[Commands](docs/USING.md#commands)** · **[Security](SECURITY.md)** · **[Releases](https://github.com/SeZMehK/Telegarr/releases)**
+**[How it works](#how-it-works)** · **[Install](#install-in-one-line)** · **[First setup](docs/INSTALL.md#first-setup)** · **[Using it](docs/USING.md)** · **[Alerts](docs/ALERTS.md)** · **[Commands](docs/USING.md#commands)** · **[Security](SECURITY.md)** · **[Releases](https://github.com/SeZMehK/Telegarr/releases)**
 
 > [!WARNING]
 > **Telegarr signs in with your own Telegram account.** Its sign-in is stored on the machine you install it on, so
@@ -30,6 +30,16 @@ search Telegram, index channels, or read your other chats. Use it for videos you
 > the web UI on your home network.
 >
 > It's also still an early version, so expect a few rough edges.
+
+## How it works
+
+<picture>
+<source media="(prefers-color-scheme: light)" srcset="docs/workflow-light.png">
+<img src="docs/workflow-dark.png" alt="1. You find a video on Telegram and forward it. 2. It arrives in your private channel. 3. Telegarr checks your libraries before downloading. If it's clear what it is and there's no file for it yet, it goes on. If it isn't in your library, is already there, or isn't clear, you decide. 4. It downloads, one video at a time. 5. Radarr or Sonarr puts it in your library.">
+</picture>
+
+When it needs you, the video waits under **Attention** in the web UI, and you can get an [alert](docs/ALERTS.md).
+[More about matching](docs/USING.md#how-it-matches)
 
 ## What's new
 
