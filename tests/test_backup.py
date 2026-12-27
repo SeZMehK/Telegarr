@@ -156,17 +156,18 @@ def test_damaged_backups_change_nothing(ui):
 
 def test_a_long_history_fits(ui):
     fill(ui)
-    ui.d.state.d["history"] = [{**ui.d.state.d["history"][0], "title": "T" * 200, "file": "f" * 200, "at": i} for i in range(2000)]
-    ui.d.state.d["keep"] = 2000
+    ui.d.state.d["history"] = [{**ui.d.state.d["history"][0], "title": "T" * 200, "file": "f" * 200, "at": i} for i in range(5000)]
+    ui.d.state.d["keep"] = 5000
 
     async def steps(c):
         _, data = await post(c, "backup", password=PASSWORD)
-        assert len(json.dumps(data)) > 800_000 and data["keep"] == 2000
+        assert len(json.dumps(data)) > 2_000_000 and data["keep"] == 5000
         ui.d.keep(100)
         assert (await post(c, "restore", **data))[0] == 200
-        assert ui.d.state.d["keep"] == 2000 and len(ui.d.state.d["history"]) == 2000
-        for old in ({**data, "keep": 7}, {k: v for k, v in data.items() if k != "keep"}):      # as it was
-            assert (await post(c, "restore", **old))[0] == 200 and ui.d.state.d["keep"] == 2000
+        assert ui.d.state.d["keep"] == 5000 and len(ui.d.state.d["history"]) == 5000
+        assert (await post(c, "restore", **{**data, "keep": 5001}))[0] == 400
+        del data["keep"]                                               # from before 0.15.0: stays as it was
+        assert (await post(c, "restore", **data))[0] == 200 and ui.d.state.d["keep"] == 5000
     ui.run(steps)
 
 

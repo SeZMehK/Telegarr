@@ -20,7 +20,7 @@ from .importing import NotReady, add_title, choices, episodes_after_adding, look
 from .matching import parse, pick_episodes, search
 from .logs import LEVELS
 from .posters import Posters, image_type
-from .service import HISTORY, SIZES, Refused, State, make_apps
+from .service import HISTORY, MOST, Refused, State, make_apps
 from .signin import SignIn, SignInError, choose, open_socket, save_channel
 from .storage import prepare_folder, storage_ready
 from .telegram import own_channels
@@ -190,7 +190,7 @@ class UI:
         view["history_id"] = f"{len(h)}/{h[0]['at']}/{h[-1]['at']}" if h else "0"
         if request.query.get("have") == view["history_id"]:
             del view["history"]
-        answer = web.json_response({**view, "sizes": SIZES, "apps": [{"id": a.id, "name": a.name, "kind": a.kind, "ok": self.there.get(a.id)}
+        answer = web.json_response({**view, "most": MOST, "apps": [{"id": a.id, "name": a.name, "kind": a.kind, "ok": self.there.get(a.id)}
                                                    for a in self.apps],
                                   "channel": self.cfg.get("channel") or "", "version": __version__,
                                   "problem": self.problem,

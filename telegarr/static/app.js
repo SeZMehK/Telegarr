@@ -347,23 +347,26 @@ function active(a, cancel, hold) {
 // ---------------------------------------------------------------- history
 
 let wanted = "", unrolled = null;          // what is typed in the search box, and the row that shows its file name
-let sizing = null, fewer = null;           // is the choice of how many to keep open, and a smaller number to confirm
+let sizing = null, fewer = null;           // the number typed for how many to keep, while that is open, and a smaller one to confirm
 
 function howMany() {
-  const again = () => { shown = ""; draw(); }, have = state.history.length, n = (x) => x.toLocaleString();
-  const save = (count) => act(async () => { await api("keep", {count}); sizing = fewer = null; shown = ""; }, `History keeps the last ${n(count)} videos now.`);
-  return h("div", {class: "panel keep"}, h("h2", {}, "How many videos to keep"),
-    h("div", {class: "acts", role: "group", "aria-label": "How many videos to keep"}, state.sizes.map((x) =>
-      h("button", {type: "button", class: "tag", "aria-pressed": String(x === state.keep), onclick: () => {
-        if (x < have) { fewer = x; again(); } else save(x);
-      }}, n(x)))),
+  const have = state.history.length, n = (x) => x.toLocaleString();
+  const save = (count) => act(async () => { await api("keep", {count}); sizing = fewer = null; shown = ""; }, count === 1 ? "History keeps only the last video now." : `History keeps the last ${n(count)} videos now.`);
+  const box = h("input", {id: "keep", type: "number", inputmode: "numeric", min: "1", max: String(state.most), step: "1", required: true, value: sizing,
+    oninput: (e) => { sizing = e.target.value; if (fewer) { fewer = null; shown = ""; draw(); } }});
+  return h("form", {class: "panel", onsubmit: (e) => {
+    e.preventDefault();
+    const count = Number(sizing);
+    if (count < have) { fewer = count; shown = ""; draw(); } else save(count);
+  }}, h("label", {for: "keep"}, `How many videos to keep, up to ${n(state.most)}`),
+    h("div", {class: "count"}, box, says(h("button", {type: "submit", class: "ib main"}), "save", "Save")),
     fewer && sure(`Remove the oldest ${n(have - fewer)} from History? Your movies and episodes stay where they are.`, "trash", `Yes, keep only the last ${n(fewer)}`,
       () => save(fewer), "Cancel", () => { fewer = null; }),
     h("p", {class: "soft"}, `${n(have)} listed now. When the list is full, the oldest drops off. The totals still count every import.`));
 }
 
 function history() {
-  const words = wanted.toLowerCase().split(/\s+/).filter(Boolean), typing = document.activeElement?.id === "find";
+  const words = wanted.toLowerCase().split(/\s+/).filter(Boolean), typing = document.activeElement?.id === "find", counting = document.activeElement?.id === "keep";
   const list = state.history.filter((x) => (filter === "All" || x.kind === (filter === "Movies" ? "radarr" : "sonarr")) &&
     words.every((w) => `${x.title} ${x.file} ${x.app}`.toLowerCase().includes(w)));
   const t = state.totals, all = t.radarr + t.sonarr, many = (n, one) => `${n.toLocaleString()} ${one}${n === 1 ? "" : "s"}`;
@@ -387,12 +390,13 @@ function history() {
     h("div", {class: "find"}, state.history.length > 0 && h("div", {class: "search"}, icon("search", 18), search),
       h("div", {class: "sorts"}, h("div", {class: "tabs", role: "group", "aria-label": "Show"}, ["All", "Movies", "Episodes"].map((f) =>
         h("button", {type: "button", "aria-pressed": String(filter === f), onclick: () => { filter = f; draw(); }}, f))),
-        ib("pencil", "Choose how many videos to keep", {"aria-expanded": String(!!sizing), onclick: () => { sizing = !sizing; fewer = null; shown = ""; draw(); }}))),
-    sizing && howMany(),
+        ib("pencil", "Choose how many videos to keep", {"aria-expanded": String(sizing !== null), onclick: () => { sizing = sizing === null ? String(state.keep) : null; fewer = null; shown = ""; draw(); document.getElementById("keep")?.select(); }}))),
+    sizing !== null && howMany(),
     list.length ? [...days].map(([d, xs]) => h("section", {class: "day"}, h("h2", {}, d), xs.map(row)))
       : h("p", {class: "empty"}, state.history.length ? "Nothing matches." : "Nothing here yet. Videos you import, cancel or dismiss are listed here."),
     state.history.length >= state.keep && h("p", {class: "soft"}, `The last ${state.keep.toLocaleString()} videos are listed. The totals count every import.`));
   if (typing) { search.focus(); search.setSelectionRange(wanted.length, wanted.length); }
+  if (counting) document.getElementById("keep")?.focus();
 }
 
 // ---------------------------------------------------------------- needs attention

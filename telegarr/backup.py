@@ -6,7 +6,7 @@ from . import __version__, notify
 from .arr import KINDS
 from .config import app_list
 from .logs import LEVELS
-from .service import SIZES
+from .service import MOST
 
 KEEP = ("min_free_gb", "hours", "log_level", "link", "presets", "connect")
 TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
@@ -122,7 +122,8 @@ def read(data):
     t = items(data.get("totals") or {}, "totals", dict)
     totals = {k: int(whole(t.get(k, 0), "totals")) for k in ("radarr", "sonarr", "bytes")}
     totals["since"] = whole(t["since"], "totals") if t.get("since") else None
-    keep = next((n for n in SIZES if n == data.get("keep")), None)       # not in backups from before 0.15.0
+    keep = data.get("keep")                          # not in backups from before 0.15.0
+    need(keep is None or type(keep) is int and 1 <= keep <= MOST, "history")
     return {"settings": new, "apps": apps, "names": names, "history": history, "keep": keep, "totals": totals}
 
 

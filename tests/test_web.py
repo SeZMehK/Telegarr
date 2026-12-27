@@ -125,13 +125,14 @@ def test_how_much_history_to_keep(ui):
         s = await look()
         assert s["keep"] == 500 and len(s["history"]) == 300 and "history" not in await look(s["history_id"])
         assert await post(c, "keep", count=1000) == (200, {"removed": 0})
-        assert await post(c, "keep", count=250) == (200, {"removed": 50})
+        assert await post(c, "keep", count=237) == (200, {"removed": 63})
         now = await look(s["history_id"])                              # it changed, so it is sent again
-        assert [x["title"] for x in now["history"]] == [str(i) for i in range(250)] and now["keep"] == 250
-        for wrong in ({}, {"count": 7}, {"count": "250"}, {"count": 250.0}, {"count": True}, {"count": [250]}):
+        assert [x["title"] for x in now["history"]] == [str(i) for i in range(237)] and now["keep"] == 237
+        assert await post(c, "keep", count=0) == (400, {"error": "Enter a whole number from 1 to 5,000."})
+        for wrong in ({}, {"count": -1}, {"count": 5001}, {"count": "250"}, {"count": 250.5}, {"count": True}, {"count": [250]}):
             assert (await post(c, "keep", **wrong))[0] == 400
     ui.run(steps)
-    assert type(ui.d.state)().d["keep"] == 250                         # after a restart too
+    assert type(ui.d.state)().d["keep"] == 237                         # after a restart too
 
 
 def test_replacing_needs_a_clear_yes(ui):

@@ -31,7 +31,7 @@ WATCH_EVERY = 24 * 3600            # seconds between searches for a title that i
 UNLISTED_EVERY = 6 * 3600          # and between looks for an episode that Sonarr doesn't list yet
 PROGRESS = 32 * 1024**2            # a try that got this much further doesn't count as failed
 HISTORY = 500                      # how many videos to remember, unless a person chooses otherwise
-SIZES = (100, 250, 500, 1000, 2000)
+MOST = 5000                        # the page loads them all at once
 LOOK_BACK = 3000                   # how many messages to go through for a video from an older version
 
 log = logging.getLogger("telegarr")
@@ -770,8 +770,8 @@ class Drop:
 
     def keep(self, count):
         """How many videos the history holds. The oldest ones above that are gone right away. Returns how many."""
-        if type(count) is not int or count not in SIZES:
-            raise ValueError("keep")
+        if type(count) is not int or not 1 <= count <= MOST:
+            raise Refused(f"Enter a whole number from 1 to {MOST:,}.")
         before = len(self.state.d["history"])
         self.state.d["keep"] = count
         self.state.save()
