@@ -599,12 +599,16 @@ class Drop:
                     self.close(job)
             finally:
                 self.active = None
-            bases = [a.local_dir for a in self.apps]
-            settled = await asyncio.to_thread(tidy, bases, list(self.state.d["folders"]))
-            if settled:
-                self.state.d["folders"] = [n for n in self.state.d["folders"] if n not in settled]
-                self.state.save()
-            await asyncio.to_thread(drop_parts, bases, self.queued | {int(k) for k in self.state.d["attention"]})
+            await self.clean_up()
+
+    async def clean_up(self):
+        """After each video: empty folders we made, and unfinished downloads that nothing needs any more."""
+        bases = [a.local_dir for a in self.apps]
+        settled = await asyncio.to_thread(tidy, bases, list(self.state.d["folders"]))
+        if settled:
+            self.state.d["folders"] = [n for n in self.state.d["folders"] if n not in settled]
+            self.state.save()
+        await asyncio.to_thread(drop_parts, bases, self.queued | {int(k) for k in self.state.d["attention"]})
 
     def held(self):
         """Why no download may start right now: "paused", "hours" or None."""
