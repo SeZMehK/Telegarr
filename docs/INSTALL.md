@@ -83,6 +83,10 @@ update
 
 Run it in the container. `update --check` only looks, and `update v0.13.0` installs a certain version.
 
+After installing, it watches the new version for a moment. If that doesn't keep running, or the web UI doesn't come
+back, the version you had is put back by itself, and `update` tells you so. Your settings and downloads aren't
+touched. This only works if Telegarr was running before the update.
+
 ## If Telegarr can't write to your share
 
 The container is unprivileged, so it may not have the rights your other machines have. In the container, see which

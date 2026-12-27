@@ -2,6 +2,13 @@
 
 Version format: MAJOR.MINOR.PATCH. Every update gets a new number.
 
+## 0.16.0 — 2026-12-27
+- **An update that doesn't work is undone.** `update` checks that the new version keeps running and that the web UI
+  comes back. If not, it puts back the version you had. Settings and downloads aren't touched
+- Python packages are checked against known fingerprints, so an altered download is refused
+- GitHub looks for security problems in those packages every week, and suggests newer versions
+- Telegarr can't change the system folders of its container any more
+
 ## 0.15.1 — 2026-12-26
 - **Shorter hints on the buttons:** one to three words, such as Keep mine, Replace or Check daily. Screen readers still
   get the full wording

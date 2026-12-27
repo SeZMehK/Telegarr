@@ -14,6 +14,9 @@ ExecStart=/opt/telegarr/venv/bin/python -m telegarr run
 Restart=always
 RestartSec=30
 NoNewPrivileges=true
+CapabilityBoundingSet=
+ProtectSystem=full
+PrivateTmp=true
 
 [Install]
 WantedBy=multi-user.target
