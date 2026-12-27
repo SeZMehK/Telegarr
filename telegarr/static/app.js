@@ -64,8 +64,9 @@ function logo() {
   return svg;
 }
 
-// A button without words. What it does shows when you point at it, or hold it with a finger
-const says = (b, name, tip) => { b.dataset.tip = tip; b.setAttribute("aria-label", tip); b.replaceChildren(icon(name)); return b; };
+// A button without words. What it does shows when you point at it, or hold it with a finger. tip can be [short, full]:
+// a screen reader gets the full one, as it can't see what the button belongs to
+const says = (b, name, tip) => { const [short, full = short] = [tip].flat(); b.dataset.tip = short; b.setAttribute("aria-label", full); b.replaceChildren(icon(name)); return b; };
 const ib = (name, tip, props, kind = "") => says(h("button", {type: "button", ...props, class: "ib " + kind}), name, tip);
 
 const remembered = (key) => { try { return localStorage.getItem("telegarr-" + key); } catch { return null; } };
@@ -209,7 +210,7 @@ function drawNav() {
 function drawNote() {
   const el = document.getElementById("note");
   if (el) el.replaceChildren(note ? h("div", {class: note.error ? "note error" : "note"}, h("span", {}, note.text),
-    ib("close", "Close this message", {onclick: () => { note = null; drawNote(); }}, "plain")) : "");
+    ib("close", ["Close", "Close this message"], {onclick: () => { note = null; drawNote(); }}, "plain")) : "");
 }
 
 const up = () => document.querySelector("main")?.scrollTo(0, 0);
@@ -271,13 +272,13 @@ const views = {activity, attention, history};
 function activity() {
   const a = state.active, n = state.attention.length, paused = state.held === "paused";
   const cancel = (j) => () => act(() => api("cancel", {id: j.id}), "Cancelled. The message stays in your channel.");
-  const hold = () => ib(paused ? "play" : "pause", paused ? "Resume downloads" : "Pause downloads", {onclick: () => act(() => api("pause", {on: !paused}))});
+  const hold = () => ib(paused ? "play" : "pause", paused ? ["Resume", "Resume downloads"] : ["Pause", "Pause downloads"], {onclick: () => act(() => api("pause", {on: !paused}))});
   document.getElementById("glow").replaceChildren(a?.poster ? h("img", {alt: "", src: "/api/poster?" + new URLSearchParams(a.poster), onerror: (e) => e.currentTarget.remove()}) : "");
   body(
     state.problem && h("div", {class: "panel alert"}, h("div", {class: "row"}, h("span", {class: "warn"}, state.problem),
       ib("go", "Set up Telegram", {onclick: () => open("settings/telegram")}, "amber"))),
     a && active(a, cancel(a), hold()),
-    n > 0 && h("a", {class: "help", href: "#attention", "data-tip": "See what needs your help"}, icon("attention"),
+    n > 0 && h("a", {class: "help", href: "#attention", "data-tip": "Review"}, icon("attention"),
       h("span", {}, n === 1 ? "1 video needs your help" : n + " videos need your help"), icon("go")),
     h("section", {}, h("div", {class: "row"}, h("h2", {}, a ? "Up next" : "Queue"), !a && (state.queue.length > 0 || paused) && hold()),
       paused && h("p", {class: "warn"}, "Paused. Videos you forward still line up here."),
@@ -285,9 +286,9 @@ function activity() {
       state.queue.length ? h("div", {class: "lines"}, state.queue.map((q, i) => h("div", {class: "line queued"}, poster(q.poster),
         h("div", {class: "words"}, h("strong", {}, q.label || q.name), q.label && h("div", {class: "file"}, q.name)), h("div", {class: "size soft"}, size(q.size)),
         h("div", {class: "acts"},
-          state.held === "hours" && !q.now && ib("play", "Download this one now", {onclick: () => act(() => api("top", {id: q.id, now: true}))}, "plain"),
-          i > 0 && ib("top", "Move to the top", {onclick: () => act(() => api("top", {id: q.id}))}, "plain"),
-          ib("close", "Remove from the queue", {onclick: cancel(q)}, "plain")),
+          state.held === "hours" && !q.now && ib("play", ["Download now", "Download this one now"], {onclick: () => act(() => api("top", {id: q.id, now: true}))}, "plain"),
+          i > 0 && ib("top", "Move to top", {onclick: () => act(() => api("top", {id: q.id}))}, "plain"),
+          ib("close", ["Remove", "Remove from the queue"], {onclick: cancel(q)}, "plain")),
         h("div", {class: "to"}, q.stage === "checking" ? h("span", {class: "soft"}, "Checking…") : pill(q.app, kindOf(q.app, q.poster?.app))))))
         : h("p", {class: "empty"}, "Nothing waiting. Forward a video to your channel and it shows up here.")));
 }
@@ -341,7 +342,7 @@ function active(a, cancel, hold) {
     h("div", {class: "flow"}, step("Received", 100), step(doing, importing ? 100 : pct, !importing),
       step("Match", importing ? 100 : 0), step("Import", 0, importing)),
     h("div", {id: "rate"}, size(a.size)),
-    h("div", {class: "acts"}, hold, ib("close", "Cancel this download", {disabled: importing, onclick: cancel})));
+    h("div", {class: "acts"}, hold, ib("close", ["Cancel", "Cancel this download"], {disabled: importing, onclick: cancel})));
 }
 
 // ---------------------------------------------------------------- history
@@ -364,7 +365,7 @@ function howMany() {
     if (count < have) { fewer = count; shown = ""; draw(); } else save(count);
   }}, h("label", {for: "keep"}, `How many videos to keep, up to ${n(state.most)}`),
     h("div", {class: "count"}, box, says(h("button", {type: "submit", class: "ib main"}), "save", "Save")),
-    fewer && sure(`Remove the oldest ${n(have - fewer)} from History? Your movies and episodes stay where they are.`, "trash", `Yes, keep only the last ${n(fewer)}`,
+    fewer && sure(`Remove the oldest ${n(have - fewer)} from History? Your movies and episodes stay where they are.`, "trash", ["Remove oldest", `Yes, keep only the last ${n(fewer)}`],
       () => save(fewer), "Cancel", () => { fewer = null; }),
     h("p", {class: "soft"}, `${n(have)} listed now. When the list is full, the oldest drops off. The totals still count every import.`));
 }
@@ -380,7 +381,7 @@ function history() {
   for (const x of list.slice(0, rows)) { const d = day(new Date(x.at * 1000)); days.set(d, [...(days.get(d) || []), x]); }
   const row = (x) => {
     const id = x.at + x.title, open_ = unrolled === id;
-    const again = (style) => ib("again", "Download it again", {onclick: (e) => { e.currentTarget.disabled = true; act(() => api("again", {at: x.at, title: x.title}),
+    const again = (style) => ib("again", ["Download again", `Download ${x.title} again`], {onclick: (e) => { e.currentTarget.disabled = true; act(() => api("again", {at: x.at, title: x.title}),
       `Getting ${x.title} again. If you have a file for it by then, it waits under Attention.`).then(() => { shown = ""; draw(); up(); }); }}, "plain " + style);
     return h("div", {class: x.result ? "past off" : "past"}, h("div", {class: "entry"},
       h("button", {type: "button", "aria-expanded": String(open_), "data-tip": x.file || null, onclick: () => { unrolled = open_ ? null : id; shown = ""; draw(); }},
@@ -395,7 +396,7 @@ function history() {
     h("div", {class: "find"}, state.history.length > 0 && h("div", {class: "search"}, icon("search", 18), search),
       h("div", {class: "sorts"}, h("div", {class: "tabs", role: "group", "aria-label": "Show"}, ["All", "Movies", "Episodes"].map((f) =>
         h("button", {type: "button", "aria-pressed": String(filter === f), onclick: () => { filter = f; rows = ROWS; shown = ""; draw(); }}, f))),
-        ib("pencil", "Choose how many videos to keep", {"aria-expanded": String(sizing !== null), onclick: () => { sizing = sizing === null ? String(state.keep) : null; fewer = null; shown = ""; draw(); document.getElementById("keep")?.select(); }}))),
+        ib("pencil", ["History size", "Choose how many videos to keep"], {"aria-expanded": String(sizing !== null), onclick: () => { sizing = sizing === null ? String(state.keep) : null; fewer = null; shown = ""; draw(); document.getElementById("keep")?.select(); }}))),
     sizing !== null && howMany(),
     list.length ? [...days].map(([d, xs]) => h("section", {class: "day"}, h("h2", {}, d), xs.map(row)))
       : h("p", {class: "empty"}, state.history.length ? "Nothing matches." : "Nothing here yet. Videos you import, cancel or dismiss are listed here."),
@@ -455,22 +456,22 @@ function card(list) {
         h("div", {}, h("div", {class: "soft"}, "You have"), h("strong", {}, a.match.current || "A file Telegarr can't read the details of")),
         h("div", {}, h("div", {class: "soft"}, "This one"), h("strong", {}, a.new))),
       a.reason === "where" && !a.busy && h("div", {class: "acts"}, a.options.filter((o) => appOf(o.app)).map((o) =>
-        h("button", {class: "send", type: "button", "data-tip": `Send ${n > 1 ? "all of them" : "it"} to ${appOf(o.app).name}`,
+        h("button", {class: "send", type: "button", "data-tip": `Send to ${appOf(o.app).name}`,
           onclick: () => { picker = {...panel(a, o.app, "send", ids), pick: n > 1 ? {show: o.ids.show, all: true} : {...o.ids, label: o.label, has_file: o.has_file, current: o.current}}; send(picker, false); }},
         pill(appOf(o.app).name, appOf(o.app).kind), n === 1 && o.has_file ? h("span", {class: "soft"}, "has a file") : ""))),
       a.busy ? h("p", {class: "good"}, "Importing…") : !replacing && h("div", {class: "acts"},
-        have && ib("check", n > 1 ? "Keep the files you have" : "Keep the file you have", {onclick: () => leave(a, home, ids, files)}, "main"),
-        have && appOf(a.match.app) ? [ib("swap", "Replace your file with this one", {onclick: () => {
+        have && ib("check", ["Keep mine", n > 1 ? "Keep the files you have" : "Keep the file you have"], {onclick: () => leave(a, home, ids, files)}, "main"),
+        have && appOf(a.match.app) ? [ib("swap", ["Replace", "Replace your file with this one"], {onclick: () => {
           picker = {...panel(a, a.match.app, "replace", ids), pick: {...a.match.ids, label: a.match.label, current: a.match.current}, confirm: true}; attention();
-        }}, "red"), button("search", "Choose another title", "pick")]
-          : first === "add" ? [button("plus", home && `Add it to ${home.name}`, "add", "main"), button("library", "Choose from your library", "pick")]
-            : [button(a.reason === "where" ? "library" : "search", "Choose the " + (n > 1 ? "show" : thing(home)), "pick", a.reason !== "where" && !have ? "main" : ""), button("plus", "Add a new title", "add")],
+        }}, "red"), button("search", ["Pick another", "Choose another title"], "pick")]
+          : first === "add" ? [button("plus", home && `Add to ${home.name}`, "add", "main"), button("library", ["Pick from library", "Choose from your library"], "pick")]
+            : [button(a.reason === "where" ? "library" : "search", "Pick " + (n > 1 ? "show" : thing(home)), "pick", a.reason !== "where" && !have ? "main" : ""), button("plus", ["Add new", "Add a new title"], "add")],
         a.reason === "missing" && home && (a.watch
-          ? ib("unclock", "Stop checking every day", {onclick: () => act(() => api("watch", {ids, on: false}), "Stopped looking.")})
-          : !a.found && ib("clock", "Keep checking once a day", {onclick: () => keepChecking(ids, home, a.guess)})),
+          ? ib("unclock", ["Stop checking", "Stop checking every day"], {onclick: () => act(() => api("watch", {ids, on: false}), "Stopped looking.")})
+          : !a.found && ib("clock", ["Check daily", "Keep checking once a day"], {onclick: () => keepChecking(ids, home, a.guess)})),
         ib("again", "Try again", {onclick: () => act(() => api("retry", {ids}), "Trying again.")}),
-        n > 1 && ib("split", "Handle them one by one", {onclick: () => { apart.add(a.group); picker = null; attention(); }}),
-        !have && ib("close", n > 1 ? "Dismiss all of them" : "Dismiss", {onclick: () => leave(a, home, ids, files)})),
+        n > 1 && ib("split", ["Split up", "Handle them one by one"], {onclick: () => { apart.add(a.group); picker = null; attention(); }}),
+        !have && ib("close", n > 1 ? "Dismiss all" : "Dismiss", {onclick: () => leave(a, home, ids, files)})),
       open_ && open_.mode === "dismiss" && dismissBox(ids, files),
       open_ && !["send", "dismiss"].includes(open_.mode) && h("div", {class: replacing ? "" : "picker", id: "picker"}),
       open_ && open_.mode === "send" && open_.confirm && h("div", {id: "picker"})));
@@ -490,8 +491,8 @@ function dismissBox(ids, files) {
   return h("div", {class: "panel alert", role: "alert"},
     h("strong", {class: "warn"}, files === 1 ? "The video is already downloaded. Delete the file too?" : `${files} videos are already downloaded. Delete the files too?`),
     h("p", {}, "The bin deletes it from Telegarr's download folder, never from your library. The check leaves it there."),
-    h("div", {class: "acts"}, go("trash", files === 1 ? "Delete the downloaded file" : "Delete the downloaded files", "red", true, "Removed from this list, and the download is deleted."),
-      go("check", files === 1 ? "Leave the file in the folder" : "Leave the files in the folder", "", false, "Removed from this list. The download is still in the folder.")));
+    h("div", {class: "acts"}, go("trash", ["Delete download", files === 1 ? "Delete the downloaded file" : "Delete the downloaded files"], "red", true, "Removed from this list, and the download is deleted."),
+      go("check", ["Keep download", files === 1 ? "Leave the file in the folder" : "Leave the files in the folder"], "", false, "Removed from this list. The download is still in the folder.")));
 }
 
 function keepChecking(ids, app, q) {
@@ -585,7 +586,7 @@ function drawChoices() {
     choice(`${e.label} ${e.title}`, [e.aired, has(e)].filter(Boolean).join(", "), p.pick?.episodes[0] === e.id,
       choose({show: p.show.id, episodes: [e.id], label: `${p.show.title} ${e.label}`, has_file: e.has_file})))
     : [h("p", {class: "soft"}, `${app.name} has no episodes for it yet. That can take a minute for a new show.`),
-      h("div", {class: "acts"}, ib("again", "Look again", {onclick: () => openShow(p, p.show)}))];
+      h("div", {class: "acts"}, ib("again", "Refresh", {onclick: () => openShow(p, p.show)}))];
   else if (p.mode === "add") {
     list = p.results.length ? p.results.map((m) => choice(titled(m), m.in_library ? "Already in your library" : m.overview, p.key?.key === m.key, () => {
       if (!m.in_library) p.key = m;
@@ -598,23 +599,23 @@ function drawChoices() {
     }, m.in_library ? "soft" : "soft about", m.in_library ? {app: p.app, id: m.in_library} : m.poster ? {app: p.app, new: m.key} : null)) : h("p", {class: "soft"}, p.q.trim() ? "Nothing found. Try another spelling." : "Type a title.");
     const it = state.attention.find((x) => x.id === p.id), q = p.q.trim();
     if (it && it.reason === "missing" && !p.key && !p.pick && q && it.watch?.q !== q) below = h("div", {class: "row"},
-      h("span", {class: "soft"}, `Not there yet? Telegarr can look for “${q}” once a day.`), ib("clock", `Keep checking for “${q}”`, {onclick: () => { picker = null; keepChecking(p.ids, app, q); }}));
+      h("span", {class: "soft"}, `Not there yet? Telegarr can look for “${q}” once a day.`), ib("clock", ["Check daily", `Keep checking for “${q}”`], {onclick: () => { picker = null; keepChecking(p.ids, app, q); }}));
     if (p.key) below = addForm(p, app, titled(p.key));
   }
   else if (!p.results.length) list = h("div", {class: "row"}, h("p", {class: "soft"}, "Not in your library. You can add it as a new title."),
-    ib("plus", "Look for new titles", {onclick: () => { p.mode = "add"; p.results = null; attention(); }}, "main"));
+    ib("plus", ["Search new", "Look for new titles"], {onclick: () => { p.mode = "add"; p.results = null; attention(); }}, "main"));
   else list = p.results.map((m) => app.kind === "radarr"
     ? choice(titled(m), has(m), p.pick?.movie === m.id, choose({movie: m.id, label: titled(m), has_file: m.has_file}), "soft", {app: p.app, id: m.id})
     : many ? choice(titled(m), "", p.pick?.show === m.id, choose({show: m.id, label: titled(m), all: true}), "soft", {app: p.app, id: m.id})
       : choice(titled(m), "Show episodes", false, () => openShow(p, m), "soft", {app: p.app, id: m.id}));
   if (p.pick) {
     const text = p.pick.all ? `Use ${p.pick.label} for all ${p.ids.length}` : (p.downloaded ? "Import as " : "Download as ") + p.pick.label;
-    below = h("div", {class: "row"}, h("strong", {}, text), ib(p.downloaded ? "check" : "download", text, {onclick: async (e) => {
+    below = h("div", {class: "row"}, h("strong", {}, text), ib(p.downloaded ? "check" : "download", [p.pick.all ? "Use for all" : p.downloaded ? "Import" : "Download", text], {onclick: async (e) => {
       e.currentTarget.disabled = true; await send(p, false);
     }}, "main"));
   }
   el.replaceChildren(
-    p.show ? h("div", {class: "row"}, h("strong", {}, p.show.title), ib("back", "Back to all shows", {onclick: () => {
+    p.show ? h("div", {class: "row"}, h("strong", {}, p.show.title), ib("back", ["Back", "Back to all shows"], {onclick: () => {
       Object.assign(p, {show: null, episodes: null, pick: null, error: null}); drawChoices(); if (!p.results) find();
     }}, "plain")) : "",
     Array.isArray(list) ? h("div", {class: "list"}, list) : list, below);
@@ -669,9 +670,9 @@ function addForm(p, app, label) {
     h("div", {class: "facts"}, fact("Folder", folders.some((x) => x.path === preset.folder) ? folderName(preset.folder, folders) : preset.folder, preset.folder),
       fact("Quality", profiles.find((y) => y.id === preset.profile)?.name || "Not there any more"), fact("Tags", preset.tags.join(", ") || "None"),
       fact("Afterwards", watch.find((x) => x[0] === preset.monitor)?.[1] || preset.monitor)),
-    note_, h("div", {class: "acts"}, ib("download", "Add " + label, {onclick: (e) => {
+    note_, h("div", {class: "acts"}, ib("download", ["Add", "Add " + label], {onclick: (e) => {
       remember("preset-" + app.id, preset.id); add({folder: preset.folder, profile: preset.profile, monitor: preset.monitor, series_type: preset.type, tags: preset.tags}, e.currentTarget);
-    }}, "main"), ib("pencil", "Change the details", {onclick: () => {
+    }}, "main"), ib("pencil", ["Edit", "Change the details"], {onclick: () => {
       p.folder = folders.some((x) => x.path === preset.folder) ? preset.folder : p.folder;
       Object.assign(f, {preset: null, profile: String(preset.profile), monitor: preset.monitor, type: preset.type, tags: [...preset.tags], made: preset.tags.filter((t) => !p.setup.tags.includes(t))}); drawChoices();
     }})));
@@ -701,13 +702,13 @@ function addForm(p, app, label) {
     oninput: (e) => { f.typed = e.target.value; }, onkeydown: (e) => { if (e.key === "Enter" && f.typed.trim()) { e.preventDefault(); make(); } }});
   drawTags();
   const mine = () => ({folder: p.folder, profile: Number(f.profile), monitor: f.monitor, series_type: f.type, tags: f.tags});
-  const go = ib("download", p.folder ? "Add " + label : "Choose a folder first", {disabled: !p.folder, onclick: () => {
+  const go = ib("download", p.folder ? ["Add", "Add " + label] : ["Pick a folder", "Pick a folder first"], {disabled: !p.folder, onclick: () => {
     if (f.typed.trim() && !make()) return;
     keep(); remember("profile-" + app.id, f.profile); add(mine(), go);
   }}, "main");
   // What's chosen here can be kept as a new preset
   const [called, calledL] = field("Name for a preset", f.called || "", {maxlength: "40", placeholder: "Such as: Family movie", oninput: (e) => { f.called = e.target.value; }});
-  const saver = ib("save", "Save as a preset", {onclick: async () => {
+  const saver = ib("save", "Save preset", {onclick: async () => {
     if (!p.folder) return tell("Choose a folder first.", true);
     if (f.typed.trim() && !make()) return;
     keep(); saver.disabled = true;
@@ -724,7 +725,7 @@ function addForm(p, app, label) {
       choice(folderName(x.path, folders), [x.path, x.free && `${Math.round(x.free / 2 ** 30).toLocaleString()} GB free`].filter(Boolean).join("  ·  "), p.folder === x.path, () => { keep(); p.folder = x.path; drawChoices(); })))),
     h("div", {class: "grid"}, profileL, monitorL, show && typeL),
     h("div", {class: "stackish"}, h("strong", {}, "Tags"), chosen, tags, h("div", {class: "newtag"}, freshL,
-      ib("plus", "Add this tag", {onclick: () => { if (f.typed.trim()) make(); fresh.focus(); }}))),
+      ib("plus", "Add tag", {onclick: () => { if (f.typed.trim()) make(); fresh.focus(); }}))),
     note_, h("div", {class: "acts"}, go, !p.folder && h("span", {class: "soft"}, "Choose a folder first.")),
     h("details", {open: !!f.called}, h("summary", {}, "Keep these choices as a preset"), h("div", {class: "newtag"}, calledL, saver)));
 }
@@ -741,8 +742,8 @@ function replaceBox(p, app) {
       : p.bin.bin ? `${app.name} moves the file you have now to its Recycling Bin${p.bin.days ? ` and keeps it for ${p.bin.days} days` : ""}, and uses this one.`
         : `${app.name} has no Recycling Bin, so the file you have now is deleted for good. You can set one in ${app.name} first, under Settings > Media Management.`),
     h("p", {class: "soft"}, "The check keeps your file. The red arrows replace it."),
-    h("div", {class: "acts"}, ib("check", "Keep the file you have", {onclick: () => { picker = null; attention(); }}, "main"),
-      ib("swap", p.downloaded ? "Yes, replace your file" : "Yes, download this one and replace your file", {onclick: async (e) => { e.currentTarget.disabled = true; await send(p, true); }}, "red")));
+    h("div", {class: "acts"}, ib("check", ["Keep mine", "Keep the file you have"], {onclick: () => { picker = null; attention(); }}, "main"),
+      ib("swap", p.downloaded ? ["Replace", "Yes, replace your file"] : ["Download and replace", "Yes, download this one and replace your file"], {onclick: async (e) => { e.currentTarget.disabled = true; await send(p, true); }}, "red")));
 }
 
 // ---------------------------------------------------------------- settings
@@ -758,7 +759,7 @@ function tick(label, on) {
   return [i, h("label", {class: "check"}, i, label)];
 }
 
-function tester(run, label = "Test it", busy = "Testing…") {
+function tester(run, label = "Test", busy = "Testing…") {
   const result = h("span", {role: "status"});
   return h("div", {class: "acts middle"}, ib("test", label, {onclick: async (e) => {
     const b = e.currentTarget; b.disabled = true; result.className = "soft"; result.textContent = busy;
@@ -821,7 +822,7 @@ function qr(rows) {
 
 function channels(list, save) {
   let pick = list.length === 1 ? list[0].id : null;
-  const choices = h("div", {class: "list"}), go = ib("check", "Watch this channel", {}, "main");
+  const choices = h("div", {class: "list"}), go = ib("check", ["Use channel", "Watch this channel"], {}, "main");
   const [name, nameL] = field("Or make a new private channel", "Telegarr", {maxlength: "100"});
   const drawIt = () => {
     choices.replaceChildren(...list.map((c) => h("button", {class: "choice", type: "button", "aria-pressed": String(pick === c.id),
@@ -844,7 +845,7 @@ function channels(list, save) {
   go.addEventListener("click", send(() => ({id: pick})));
   return [list.length ? choices : h("p", {class: "soft"}, "This account has no private channel that you created yet."),
     list.length > 0 && h("div", {class: "acts"}, go), h("div", {class: "newtag"}, nameL,
-      ib("plus", "Make this channel and watch it", {onclick: send(() => ({create: name.value}))})),
+      ib("plus", ["Create channel", "Make this channel and watch it"], {onclick: send(() => ({create: name.value}))})),
     h("p", {class: "soft"}, "A new channel starts fresh: older posts in it are ignored. Anything still queued or needing attention from another channel is cleared.")];
 }
 
@@ -899,7 +900,7 @@ function drawTelegram(s) {
   const [id, idL] = field("api_id", s.api_id, {inputmode: "numeric"});
   const [hash, hashL] = field("api_hash", "", {type: "password", autocomplete: "new-password",
     placeholder: s.has_hash ? "Saved. Type a new one to change it" : "32 letters and digits"});
-  const signIn = ib("qr", "Sign in with a QR code", {onclick: async (e) => {
+  const signIn = ib("qr", ["Get QR code", "Sign in with a QR code"], {onclick: async (e) => {
     const b = e.currentTarget; b.disabled = true;
     note = null; drawNote();
     if (await post(() => api("telegram/start", {api_id: id.value, api_hash: hash.value}))) telegram(); else b.disabled = false;
@@ -908,7 +909,7 @@ function drawTelegram(s) {
   body(s.error && h("p", {class: "note error"}, s.error),
     s.signed_in && h("section", {class: "panel"}, h("h2", {}, "Your channel"),
       h("div", {class: "row"}, h("p", {}, `Signed in as ${s.account}, watching “${s.channel}”.`),
-        ib("pencil", "Change the channel", {onclick: async (e) => {
+        ib("pencil", "Change channel", {onclick: async (e) => {
           const b = e.currentTarget; b.disabled = true;
           await post(async () => {
             const list = (await api("telegram/channels")).filter((c) => c.title !== s.channel);
@@ -942,7 +943,7 @@ async function connect() {
     const look = id === "discord" && h("div", {class: "grid"}, userL, avatarL);
     const values = forms[id] = () => ({on: on.checked, url: url.value, triggers: picks.filter((p) => p[1].checked).map((p) => p[0]),
       ...(look && {username: user.value, avatar: avatar.value})});
-    const test = tester(() => api("connect/test", {service: id, ...values(), link: link.value}), "Send a test alert");
+    const test = tester(() => api("connect/test", {service: id, ...values(), link: link.value}), ["Send test", "Send a test alert"]);
     follows(on, urlL, ...(look ? [look] : []), when, test);
     return h("section", {class: "panel"}, h("h2", {}, name), onL, urlL, look, when, test);
   };
@@ -950,7 +951,7 @@ async function connect() {
     section("homeassistant", "Home Assistant", "http://192.0.2.10:8123/api/webhook/your-id"),
     h("section", {class: "panel"}, h("h2", {}, "Link"), linkL,
       h("p", {class: "soft"}, "Tapping an alert opens this address. It only works where you can reach Telegarr.")),
-    h("div", {class: "acts"}, ib("save", "Save the alerts", {onclick: async (e) => {
+    h("div", {class: "acts"}, ib("save", ["Save", "Save the alerts"], {onclick: async (e) => {
       const b = e.currentTarget; b.disabled = true;
       try {
         await api("connect", {discord: forms.discord(), homeassistant: forms.homeassistant(), link: link.value});
@@ -974,9 +975,9 @@ async function settings() {
     list.append(card); card.querySelector("input").focus(); card.scrollIntoView({block: "nearest"});
   };
   const kinds = h("div", {class: "acts"}, ["radarr", "sonarr"].map((k) => { const name = k === "radarr" ? "Radarr" : "Sonarr";
-    return h("button", {class: "send", type: "button", "data-tip": "Add a " + name, onclick: () => { toggle(false); add(k); }}, pill(name, k)); }));
-  const plus = ib("plus", "Add an app", {onclick: () => toggle(kinds.hidden)}, "main");
-  const toggle = (on) => { kinds.hidden = !on; says(plus, on ? "up" : "plus", on ? "Close" : "Add an app"); plus.setAttribute("aria-expanded", String(on)); };
+    return h("button", {class: "send", type: "button", "data-tip": "Add " + name, onclick: () => { toggle(false); add(k); }}, pill(name, k)); }));
+  const plus = ib("plus", "Add app", {onclick: () => toggle(kinds.hidden)}, "main");
+  const toggle = (on) => { kinds.hidden = !on; says(plus, on ? "up" : "plus", on ? "Close" : "Add app"); plus.setAttribute("aria-expanded", String(on)); };
   toggle(!s.apps.length);
   body(h("section", {class: "panel"}, h("h2", {}, "Your apps"), s.apps.length ? "" : h("p", {class: "soft"}, "Add your Radarr or Sonarr to begin."), list,
     h("div", {class: "acts middle"}, plus, kinds),
@@ -1010,10 +1011,10 @@ async function titles() {
   body(h("section", {class: "panel"}, h("h2", {}, "Presets"),
       h("p", {class: "soft"}, "A folder, quality profile and tags under one name, to add titles with one press. You make them where you add a title."),
       s.presets.length > 0 && h("div", {class: "lines"}, s.presets.map((x) =>
-        line(x.name, [s.apps.find((a) => a.id === x.app)?.name, x.folder, ...x.tags].filter(Boolean).join("  ·  "), `Remove “${x.name}”`, () => api("presets/delete", {id: x.id}))))),
+        line(x.name, [s.apps.find((a) => a.id === x.app)?.name, x.folder, ...x.tags].filter(Boolean).join("  ·  "), ["Remove", `Remove “${x.name}”`], () => api("presets/delete", {id: x.id}))))),
     h("section", {class: "panel"}, h("h2", {}, "Remembered names"),
       h("p", {class: "soft"}, "When you pick the show for a name Telegarr didn't recognise, later episodes with that name go there too. Forget one if it was wrong."),
-      names.length > 0 && h("div", {class: "lines"}, names.map((n) => line(n.name, `${n.title}, in ${n.app}`, `Forget “${n.name}”`, () => api("names/forget", {key: n.key}))))));
+      names.length > 0 && h("div", {class: "lines"}, names.map((n) => line(n.name, `${n.title}, in ${n.app}`, ["Forget", `Forget “${n.name}”`], () => api("names/forget", {key: n.key}))))));
 }
 
 function appCard(a) {
@@ -1036,17 +1037,17 @@ function appCard(a) {
     } catch (err) { if (err.message !== "signed out") tell(err.message, true); }
     b.disabled = false; up();
   }}, "main"));
-  row.append(ib("trash", a.id ? "Remove it from Telegarr" : "Don't add it", {onclick: () => {
+  row.append(ib("trash", a.id ? ["Remove", `Remove ${a.name} from Telegarr`] : "Discard", {onclick: () => {
     if (!a.id) return el.remove();
     if (form.querySelector(".alert")) return;
-    form.append(sure(`Remove ${a.name} from Telegarr? Nothing changes in ${kind} itself.`, "trash", `Yes, remove ${a.name}`, async () => {
+    form.append(sure(`Remove ${a.name} from Telegarr? Nothing changes in ${kind} itself.`, "trash", ["Remove", `Yes, remove ${a.name}`], async () => {
       if (await post(() => api("apps/delete", {id: a.id}))) { await settings(); tell(`${a.name} is removed from Telegarr. Nothing changed in ${kind} itself.`); refresh(); }
     }));
   }}, "plain"));
   const top = h("div", {class: "who"}), edit = ib("pencil", "", {onclick: () => fold(form.hidden)}, "plain");
   const head = () => top.replaceChildren(pill(a.name, a.kind), h("span", {class: "soft"}, a.url || "New " + kind));
   const form = h("div", {class: "stackish form"}, h("div", {class: "grid"}, nameL, urlL, keyL, localL, seenL), row);
-  const fold = (on) => { form.hidden = !on; says(edit, on ? "up" : "pencil", on ? "Close" : `Edit ${a.name}`); edit.setAttribute("aria-expanded", String(on)); };
+  const fold = (on) => { form.hidden = !on; says(edit, on ? "up" : "pencil", on ? "Close" : ["Edit", `Edit ${a.name}`]); edit.setAttribute("aria-expanded", String(on)); };
   head(); fold(!a.id);
   const el = h("div", {class: "app"}, h("div", {class: "row"}, top, a.id && edit), form);
   return el;
@@ -1056,7 +1057,7 @@ function appCard(a) {
 
 function backups() {
   const [password, passwordL] = field("Your Telegarr password", "", {type: "password", autocomplete: "current-password"});
-  const save = ib("download", "Download a backup", {onclick: async () => {
+  const save = ib("download", "Download backup", {onclick: async () => {
     save.disabled = true;
     try {
       const data = await api("backup", {password: password.value}); password.value = "";
@@ -1078,7 +1079,7 @@ function backups() {
     finally { file.value = ""; }
     ready.replaceChildren(h("p", {}, `Made: ${when(data.made)}, with Telegarr ${data.telegarr}. Apps: ${data.settings.apps.map((x) => x.name).join(", ") || "none"}. ` +
       `Remembered names: ${Object.keys(data.names || {}).length}. Presets: ${(data.settings.presets || []).length}. Imports: ${(data.history || []).length}.`),
-      sure("Restore it? This replaces your settings for apps, downloads, presets, alerts and the log level. Names and history are added to what you have.", "check", "Yes, restore this backup", async () => {
+      sure("Restore it? This replaces your settings for apps, downloads, presets, alerts and the log level. Names and history are added to what you have.", "check", ["Restore", "Yes, restore this backup"], async () => {
         try {
           const out = await api("restore", data);
           await general(); tell(out.problems.length ? "Restored, but look at this: " + out.problems.join(" ") : "Restored.", out.problems.length > 0); refresh();
@@ -1091,7 +1092,7 @@ function backups() {
     h("p", {class: "warn"}, "The keys of your apps and your webhook addresses are in it, so keep it private."),
     h("div", {class: "grid"}, passwordL), h("div", {class: "acts"}, save)),
   h("section", {class: "panel"}, h("h2", {}, "Restore"), h("p", {class: "soft"}, "Choose a backup file. You see what's in it before anything changes."),
-    h("div", {class: "acts"}, ib("upload", "Choose a backup file", {onclick: () => file.click()}), file), ready)];
+    h("div", {class: "acts"}, ib("upload", ["Choose file", "Choose a backup file"], {onclick: () => file.click()}), file), ready)];
 }
 
 const THEMES = [["auto", "Auto", "Follows this device"], ["reactor", "Reactor", "Dark"], ["wellspring", "Wellspring", "Light"]];
@@ -1142,7 +1143,7 @@ async function status() {
         i ? `${c.name.slice(main.name.length + 1).replace(/^folder/, "Folder")}: ${c.detail}` : c.detail))));
   })),
   h("section", {class: "panel"}, h("div", {class: "row"}, h("div", {}, h("strong", {}, "Telegarr " + s.version), update),
-    ib("again", "Check for updates", {onclick: async (e) => {
+    ib("again", ["Check updates", "Check for updates"], {onclick: async (e) => {
       const b = e.currentTarget; b.disabled = true; update.textContent = "Checking…";
       try {
         const {latest, why} = await api("latest");
@@ -1158,7 +1159,7 @@ async function events() {
   const got = await load("system/events", "events?level=" + level);
   if (!got) return;
   const [first] = got, rows = h("div", {class: "lines"});
-  const older = ib("down", "Show older events", {});
+  const older = ib("down", ["Show older", "Show older events"], {});
   const add = ({events, more}) => {
     rows.append(...events.map((e) => h("div", {class: "event"}, h("div", {class: "soft"}, h("strong", {class: {Warn: "warn", Error: "bad", Fatal: "bad"}[e.level]}, e.level), `  ·  ${e.at.slice(0, 19)}  ·  ${e.where}`),
       h("div", {class: "message"}, e.text, e.more && h("details", {}, h("summary", {}, "Details"), h("pre", {}, e.more))))));
@@ -1173,7 +1174,7 @@ async function events() {
   body(h("div", {class: "row"}, h("div", {class: "tabs", role: "group", "aria-label": "Level"}, [["", "All"], ["Warn", "Warnings"], ["Error", "Errors"]].map(([id, label]) =>
       h("button", {type: "button", "aria-pressed": String(level === id), onclick: () => { level = id; events(); }}, label))),
       h("div", {class: "acts"}, ib("again", "Refresh", {onclick: events}),
-        ib("trash", "Clear the list. The log files stay", {onclick: () => act(async () => { await api("events/clear", {}); await events(); }, "Events cleared. The log files are still there.")}))),
+        ib("trash", ["Clear list", "Clear the list. The log files stay"], {onclick: () => act(async () => { await api("events/clear", {}); await events(); }, "Events cleared. The log files are still there.")}))),
     first.events.length ? rows : h("p", {class: "empty"}, level ? "Nothing at this level. That's good." : "Nothing yet."), older);
 }
 
@@ -1182,11 +1183,11 @@ async function files() {
   if (!got) return;
   const [list] = got, question = h("div", {});
   body(h("div", {class: "row"}, h("p", {class: "soft"}, "For more detail, set the log level to Debug or Trace under Settings > General."),
-      h("div", {class: "acts"}, ib("again", "Refresh", {onclick: files}), list.length > 0 && ib("trash", "Delete all log files", {onclick: () =>
-        question.replaceChildren(sure("Delete every log file?", "trash", "Yes, delete them all", () => act(async () => { await api("logs/delete", {}); await files(); }, "Log files deleted.")))}, "red"))), question,
+      h("div", {class: "acts"}, ib("again", "Refresh", {onclick: files}), list.length > 0 && ib("trash", ["Delete all", "Delete all log files"], {onclick: () =>
+        question.replaceChildren(sure("Delete every log file?", "trash", ["Delete all", "Yes, delete them all"], () => act(async () => { await api("logs/delete", {}); await files(); }, "Log files deleted.")))}, "red"))), question,
     list.length ? h("div", {class: "lines"}, list.map((f) => h("div", {class: "line plainly"}, h("div", {class: "words"}, h("strong", {}, f.name),
       h("div", {class: "soft"}, `${when(f.at)}  ·  ${f.size < 2 ** 20 ? `${Math.ceil(f.size / 1024)} KB` : (f.size / 2 ** 20).toFixed(1) + " MB"}`)),
-      h("a", {class: "ib plain", href: "/api/logs/" + f.name, download: f.name, "aria-label": "Download " + f.name, "data-tip": "Download " + f.name}, icon("download")))))
+      h("a", {class: "ib plain", href: "/api/logs/" + f.name, download: f.name, "aria-label": "Download " + f.name, "data-tip": "Download"}, icon("download")))))
       : h("p", {class: "empty"}, "No log files yet."),
     h("p", {class: "soft"}, "Keys, passwords and webhook addresses are left out. File names, folders and addresses on your network are in there, so look before you share one."));
 }
