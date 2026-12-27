@@ -1,13 +1,14 @@
 """Logging the way Radarr and Sonarr do it: events for the web UI, and log files for each level.
 
 telegarr.txt always holds Info and up. telegarr.debug.txt and telegarr.trace.txt fill up only while the
-log level is set to Debug or Trace. A file starts over at 1 MB, and the older ones get a number.
+log level is set to Debug or Trace. A file starts over at 1 MB, or the size in the settings, and the older ones
+get a number: telegarr.0.txt is the newest of them. install.sh writes one file for each update, in logs/update.
 """
 import logging
 import os
 import re
 from collections import deque
-from datetime import datetime
+from datetime import datetime, timedelta
 from logging.handlers import RotatingFileHandler
 
 from .config import DATA
@@ -15,14 +16,20 @@ from .config import DATA
 FOLDER = DATA / "logs"
 TRACE = 5
 LEVELS = {"info": logging.INFO, "debug": logging.DEBUG, "trace": TRACE}
-FILES = (("telegarr.txt", logging.INFO, 5), ("telegarr.debug.txt", logging.DEBUG, 50), ("telegarr.trace.txt", TRACE, 50))
-SIZE = 1024**2
+DEFAULT = "debug"
+FILES = (("telegarr.txt", logging.INFO), ("telegarr.debug.txt", logging.DEBUG), ("telegarr.trace.txt", TRACE))
+OLDER = 50                                   # full files to keep of each
+MB = 1024**2
+SIZES = range(1, 11)                         # MB
 KEEP = 2000                                  # events in the web UI
+DAYS = 7                                     # and for how long
 NAMES = {TRACE: "Trace", logging.DEBUG: "Debug", logging.INFO: "Info", logging.WARNING: "Warn", logging.ERROR: "Error",
          logging.CRITICAL: "Fatal"}
 WHERE = {"arr": "Api", "service": "Downloads", "notify": "Connect", "web": "Web", "signin": "Telegram", "logs": "Logs"}
 LINE = re.compile(r"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d)\|(\w+)\|([^|]*)\|(.*)")
-FILE = re.compile(r"telegarr(\.debug|\.trace)?\.txt(\.\d+)?")
+FILE = re.compile(r"(telegarr(?:\.debug|\.trace)?)(?:\.(\d+))?\.txt")
+OLD_NAME = re.compile(r"(telegarr(?:\.debug|\.trace)?)\.txt\.(\d+)")                      # up to 0.16
+UPDATE = re.compile(r"\d{4}\.\d\d\.\d\d-\d\d\.\d\d(\.\d\d)?\.txt")
 
 logging.addLevelName(TRACE, "Trace")
 log = logging.getLogger("telegarr")
@@ -62,7 +69,21 @@ class Format(logging.Formatter):
         return "|".join(line) + ("\n" + "\n".join("  " + x for x in more.splitlines()) if more else "")
 
 
+def numbered(name):
+    """What the logging module calls telegarr.txt.1 is telegarr.0.txt here, so every device can open it."""
+    mt = OLD_NAME.fullmatch(os.path.basename(name))
+    return os.path.join(os.path.dirname(name), f"{mt[1]}.{int(mt[2]) - 1}.txt") if mt else name
+
+
+def oldest_event():
+    return f"{datetime.now() - timedelta(days=DAYS):%Y-%m-%d}"
+
+
 class PrivateFile(RotatingFileHandler):
+    def __init__(self, path, size):
+        super().__init__(path, maxBytes=size, backupCount=OLDER, encoding="utf-8", delay=True)
+        self.namer = numbered
+
     def _open(self):
         return open(self.baseFilename, self.mode, encoding=self.encoding,
                     opener=lambda path, flags: os.open(path, flags, 0o600))
@@ -86,11 +107,24 @@ class Events(logging.Handler):
         except Exception:
             self.handleError(record)
 
+    def trim(self):
+        while self.list and self.list[0]["at"] < oldest_event():
+            self.list.popleft()
+
     def load(self, folder, since):
-        def age(path):
-            return int(path.suffix[1:]) if path.suffix[1:].isdigit() else 0
-        for path in sorted(folder.glob("telegarr.txt*"), key=age, reverse=True):       # the oldest first
-            for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        since, texts, lines = max(since, oldest_event()), [], 0
+        for name in ("telegarr.txt", *(f"telegarr.{i}.txt" for i in range(OLDER))):    # the newest first
+            try:
+                text = (folder / name).read_text(encoding="utf-8", errors="replace").splitlines()
+            except FileNotFoundError:
+                continue
+            texts.append(text)
+            found = [x for x in text if LINE.fullmatch(x)]
+            lines += len(found)
+            if lines >= KEEP or found and found[0] <= since:
+                break                                # nothing older is needed
+        for text in reversed(texts):
+            for line in text:
                 mt = LINE.fullmatch(line)
                 if mt and mt[1] > since:
                     self.put(*mt.groups())
@@ -110,9 +144,12 @@ class Logs:
             h.setLevel(max(h.level, logging.INFO))       # the system journal stays short
         try:
             self.folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+            for p in sorted(self.folder.glob("telegarr*.txt.*")):
+                if OLD_NAME.fullmatch(p.name) and not os.path.exists(numbered(str(p))):
+                    p.rename(numbered(str(p)))
             self.events.load(self.folder, self.cleared())
-            for name, level, keep in FILES:
-                h = PrivateFile(self.folder / name, maxBytes=SIZE, backupCount=keep, encoding="utf-8", delay=True)
+            for name, level in FILES:
+                h = PrivateFile(self.folder / name, self.size * MB)
                 h.setLevel(level)
                 h.setFormatter(self.form)
                 self.files.append(h)
@@ -129,7 +166,11 @@ class Logs:
 
     @property
     def level(self):
-        return self.cfg.get("log_level") if self.cfg.get("log_level") in LEVELS else "info"
+        return self.cfg.get("log_level") if self.cfg.get("log_level") in LEVELS else DEFAULT
+
+    @property
+    def size(self):
+        return self.cfg.get("log_size") if self.cfg.get("log_size") in SIZES else SIZES[0]
 
     def set_level(self):
         want = LEVELS[self.level]
@@ -137,6 +178,7 @@ class Logs:
         root = logging.getLogger()
         for h in self.files:
             root.removeHandler(h)
+            h.maxBytes = self.size * MB
             if h.level >= want:
                 root.addHandler(h)
 
@@ -155,30 +197,41 @@ class Logs:
 
     def page(self, level="", before=0, size=50):
         """The newest events first, at or above a level: [event], and whether there are older ones."""
+        self.events.trim()
         ranks = list(NAMES.values())
         least = ranks.index(level) if level in ranks else 0
         found = [e for e in reversed(list(self.events.list))
                  if (not before or e["id"] < before) and e["level"] in ranks and ranks.index(e["level"]) >= least]
         return found[:size], len(found) > size
 
-    def listing(self):
-        out = []
-        for p in self.folder.glob("telegarr*.txt*") if self.folder.is_dir() else []:
-            if FILE.fullmatch(p.name) and p.is_file() and not p.is_symlink():
+    def place(self, updates):
+        return (self.folder / "update", UPDATE) if updates else (self.folder, FILE)
+
+    def listing(self, updates=False):
+        out, (folder, pattern) = [], self.place(updates)
+        for p in folder.glob("*.txt") if folder.is_dir() else []:
+            if pattern.fullmatch(p.name) and p.is_file() and not p.is_symlink():
                 s = p.stat()
                 out.append({"name": p.name, "size": s.st_size, "at": s.st_mtime})
         return sorted(out, key=lambda f: -f["at"])
 
-    def read(self, name):
+    def read(self, name, updates=False):
         """One log file, or None. Only names from the list above, so nothing else can be asked for."""
-        if not any(f["name"] == name for f in self.listing()):
+        if not any(f["name"] == name for f in self.listing(updates)):
             return None
         try:
-            return (self.folder / name).read_bytes()
+            data = (self.place(updates)[0] / name).read_bytes()
         except FileNotFoundError:
             return None
+        # install.sh wrote these, and doesn't know what to leave out
+        return self.form.clean(data.decode("utf-8", "replace")).encode() if updates else data
 
-    def delete(self):
+    def delete(self, updates=False):
+        if updates:
+            for f in self.listing(True):
+                (self.place(True)[0] / f["name"]).unlink(missing_ok=True)
+            log.info("Update logs deleted")
+            return
         for h in self.files:
             h.acquire()
         try:

@@ -97,8 +97,11 @@ Videos without a file name use the first line of their caption.
 | `update v0.1.0` | Install a specific version, or roll back |
 
 The web UI has the same under **System > Events**, and log files to download under **System > Log files**.
-For more detail, set the log level to Debug under **Settings > General**. Keys, passwords and webhook
-addresses are left out, but file names, folders and local addresses aren't, so look before you share one.
+Each install or update has its own file there too, under **Updates**.
+
+As in Sonarr, the log level is Debug unless you change it under **Settings > General**. A file that reaches the size
+limit (1 MB, or up to 10) gets a number, the last 50 of each kind are kept, and events go after 7 days. Keys, passwords
+and webhook addresses are left out of every log.
 
 ## Good to know
 

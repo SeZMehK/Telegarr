@@ -18,6 +18,15 @@ check() {                            # which version is installed, and does it r
   echo "OK: $1 is installed and runs"
 }
 
+noted() {                            # the newest update log says this, and belongs to Telegarr alone
+  local log
+  sleep 1                            # the next one gets another name
+  log="$(find /var/lib/telegarr/logs/update -name '*.txt' | sort | tail -n 1)"
+  grep -qF "$1" "$log" || { echo "FAILED: the update log doesn't say: $1" >&2; exit 1; }
+  [ "$(stat -c '%U %a' "$log")" = "telegarr 600" ] || { echo "FAILED: others can read the update log" >&2; exit 1; }
+  echo "OK: the update log says: $1"
+}
+
 echo "### First install"
 bash install.sh
 cd /opt/telegarr
@@ -34,12 +43,14 @@ cd "$work/src"
 echo 90.0.0 > VERSION
 bash install.sh
 check 90.0.0
+noted "|Info|Update|Telegarr $good -> 90.0.0, restarted."
 
 echo "### An update that crashes"
 echo 90.0.1 > VERSION
 sed -i '1i raise RuntimeError("broken on purpose")' telegarr/__main__.py
 if bash install.sh; then echo "FAILED: it should have said that the update failed" >&2; exit 1; fi
 check 90.0.0
+noted "RuntimeError: broken on purpose"
 sed -i 1d telegarr/__main__.py
 
 echo "### An update with a package that isn't the one we checked"
@@ -47,3 +58,4 @@ echo 90.0.2 > VERSION
 echo "segno==1.6.5 --hash=sha256:$(printf '0%.0s' {1..64})" > requirements.txt
 if bash install.sh; then echo "FAILED: the wrong package was accepted" >&2; exit 1; fi
 check 90.0.0
+noted "DO NOT MATCH THE HASHES"

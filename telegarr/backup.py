@@ -5,10 +5,10 @@ import time
 from . import __version__, notify
 from .arr import KINDS
 from .config import app_list
-from .logs import LEVELS
+from .logs import LEVELS, SIZES
 from .service import MOST
 
-KEEP = ("min_free_gb", "hours", "log_level", "link", "presets", "connect")
+KEEP = ("min_free_gb", "hours", "log_level", "log_size", "link", "presets", "connect")
 TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
 APP_ID = re.compile(r"[\w-]{1,40}")
 
@@ -108,6 +108,8 @@ def read(data):
         new["hours"] = {"on": h.get("on") is True and h["from"] != h["to"], "from": h["from"], "to": h["to"]}
     if s.get("log_level") in LEVELS:
         new["log_level"] = s["log_level"]
+    if type(s.get("log_size")) is int and s["log_size"] in SIZES:
+        new["log_size"] = s["log_size"]
     if s.get("link"):
         need(re.fullmatch(r"https?://[^/\s?#@]+", text(s["link"], "link")), "link")
         new["link"] = s["link"]

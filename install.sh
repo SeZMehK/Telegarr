@@ -14,6 +14,31 @@ SHARE_GID="${SHARE_GID:-}"
 OLD="$(cat "$APP/.installed_version" 2>/dev/null || echo none)"
 NEW="$(tr -d '[:space:]' < "$SRC/VERSION")"
 
+# Everything below is also written to a file, for System > Log files > Updates in the web UI.
+# The real work runs in a second copy of this script, so the first can still save that file when it's stopped.
+keep_log() {
+  local line
+  trap '' INT TERM HUP PIPE
+  while IFS= read -r line; do
+    printf '%s\n' "$line" 2>/dev/null || true
+    printf '%(%Y-%m-%d %H:%M:%S)T.0|Info|Update|%s\n' -1 "$line" >> "$1"
+  done
+}
+if [ "${1:-}" != --logged ]; then
+  notes="$(mktemp)"
+  printf '%(%Y-%m-%d %H:%M:%S)T.0|Info|Update|%s\n' -1 "Installing Telegarr $NEW. Installed before: $OLD" > "$notes"
+  trap : INT TERM HUP PIPE
+  code=0
+  bash "$SRC/install.sh" --logged 2>&1 | keep_log "$notes" || code=${PIPESTATUS[0]}
+  if id telegarr >/dev/null 2>&1; then               # as Telegarr itself, because it's the owner of that folder
+    # shellcheck disable=SC2016
+    runuser -u telegarr -- sh -c 'umask 077; mkdir -p "$1" && cat > "$1/$2" && ls "$1" | sort -r | tail -n +21 | while read -r f; do rm -f "$1/$f"; done' \
+      _ "$DATA/logs/update" "$(date +%Y.%m.%d-%H.%M.%S).txt" < "$notes" || true
+  fi
+  rm -f "$notes"
+  exit "$code"
+fi
+
 echo "==> Installing packages"
 apt-get update -qq
 DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3 python3-venv ca-certificates git >/dev/null
@@ -63,6 +88,10 @@ undo() {
   set +e
   [ "$code" != 0 ] || code=1
   echo "==> Telegarr $NEW couldn't be installed, or doesn't run here. Going back to $OLD" >&2
+  if [ -n "$STARTED" ]; then
+    echo "The last thing it said:" >&2
+    journalctl -u telegarr --since "$STARTED" -n 25 --no-pager -o cat | sed 's/^/    /' >&2
+  fi
   systemctl stop telegarr
   local f
   for f in "${FILES[@]}"; do rm -rf "${APP:?}/$f"; mv "$PREV/$f" "$APP/$f"; done
@@ -77,12 +106,13 @@ undo() {
   else
     echo "Telegarr $OLD is back, but isn't running well either, so the cause may be something else." >&2
   fi
-  echo "The reason is in the lines above, or in: journalctl -u telegarr -n 60" >&2
+  echo "You can read this again in the web UI, under System > Log files > Updates." >&2
   exit "$code"
 }
 
 HAD_WEB=""
 SAFE=""
+STARTED=""
 if [ -d "$APP/venv" ] && [ -f "$APP/.installed_version" ] && systemctl is-active --quiet telegarr; then
   if web_answers; then HAD_WEB=1; fi
   rm -rf "$PREV"
@@ -120,6 +150,7 @@ bash "$SRC/tools/console.sh" || echo "Couldn't set up the Proxmox console. Teleg
 echo "$NEW" > "$APP/.installed_version"
 
 if systemctl is-enabled --quiet telegarr 2>/dev/null; then
+  STARTED="$(date '+%Y-%m-%d %H:%M:%S')"
   systemctl restart telegarr
   if [ -n "$SAFE" ]; then
     echo "==> Checking that $NEW works (up to 90 seconds)"
