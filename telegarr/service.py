@@ -510,6 +510,7 @@ class Drop:
                 label = c["label"]                   # it did import, only the answer got lost
                 break
         await self.imported(job, app, label, c["how"])
+        await self.tidy_up([n for n in self.state.d["folders"] if n == job.stem], 0)      # the video is gone from it
 
     def record(self, job, title, app, kind, how, **more):
         """One more line in the history. msg and channel are where the video can be found again."""
@@ -603,12 +604,22 @@ class Drop:
 
     async def clean_up(self):
         """After each video: empty folders we made, and unfinished downloads that nothing needs any more."""
-        bases = [a.local_dir for a in self.apps]
-        settled = await asyncio.to_thread(tidy, bases, list(self.state.d["folders"]))
+        await self.tidy_up(self.state.d["folders"])
+        await asyncio.to_thread(drop_parts, [a.local_dir for a in self.apps],
+                                self.queued | {int(k) for k in self.state.d["attention"]})
+
+    async def tidy_up(self, names, age=1800):
+        settled = await asyncio.to_thread(tidy, [a.local_dir for a in self.apps], list(names), age) if names else []
+        if self.active and age and self.active.stem in settled:
+            settled.remove(self.active.stem)         # a video began meanwhile, and its folder is still to come
         if settled:
             self.state.d["folders"] = [n for n in self.state.d["folders"] if n not in settled]
             self.state.save()
-        await asyncio.to_thread(drop_parts, bases, self.queued | {int(k) for k in self.state.d["attention"]})
+
+    async def tidy_idle(self):
+        """Also between videos. Not while there's one: its folder may be about to be made."""
+        if not self.active:
+            await self.tidy_up(self.state.d["folders"])
 
     def held(self):
         """Why no download may start right now: "paused", "hours" or None."""
@@ -648,6 +659,7 @@ class Drop:
         while True:
             await asyncio.sleep(600)
             try:
+                await self.tidy_idle()
                 await self.look_for_titles()
                 await self.look_for_episodes()
             except Exception:

@@ -35,8 +35,8 @@ def prepare_folder(path):
     return None
 
 
-def tidy(bases, names):
-    """Remove folders that Telegarr made for a video, once they are empty for 30+ minutes. Never looks at any other
+def tidy(bases, names, age=1800):
+    """Remove folders that Telegarr made for a video, once they are empty for 30+ minutes (age, in seconds). Never looks at any other
     folder, and rmdir can't delete files. Returns the names that are settled: their folder is gone."""
     if not all(map(storage_ready, bases)):
         return []
@@ -45,7 +45,7 @@ def tidy(bases, names):
         there = False
         for d in (Path(base) / name for base in bases):
             try:
-                if d.is_dir() and time.time() - d.stat().st_mtime > 1800:
+                if d.is_dir() and (not age or time.time() - d.stat().st_mtime > age):      # a share's clock can be off
                     d.rmdir()
             except OSError:
                 pass
