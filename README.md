@@ -122,6 +122,7 @@ If you know Radarr and Sonarr, you know your way around:
 | Manual import | **Attention**: everything that needs you, on one page |
 | Connect | Alerts in [Discord or Home Assistant](docs/ALERTS.md) |
 | Events and log files | The same, under **System** |
+| Updates | `update` in the container. If a new version doesn't work there, the one you had comes back |
 
 ## What can I use it for?
 

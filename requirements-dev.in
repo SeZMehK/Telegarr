@@ -1,0 +1,6 @@
+# What the tests use, on top of requirements.txt
+-c requirements.txt
+pip-audit
+pip-tools
+pyflakes
+pytest

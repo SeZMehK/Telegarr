@@ -15,11 +15,17 @@ jobs:
       matrix:
         python: ["3.11", "3.13"]     # Debian 12 and 13
     steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1  # v6.3.0
         with:
           python-version: ${{ matrix.python }}
-      - run: pip install -r requirements.txt pytest pyflakes
+      - run: pip install --require-hashes -r requirements.txt -r requirements-dev.txt
       - run: python -m pyflakes telegarr tests
       - run: python -m pytest -q
-      - run: shellcheck install.sh tools/telegarr tools/update.sh tools/console.sh proxmox/create-lxc.sh
+      - run: shellcheck install.sh tools/telegarr tools/update.sh tools/console.sh proxmox/create-lxc.sh tests/update.sh
+
+  update:                            # a real install, and an update that has to be undone
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09  # v5.1.0
+      - run: sudo bash tests/update.sh

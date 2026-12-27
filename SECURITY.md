@@ -35,6 +35,12 @@ give console access in Proxmox to people you trust with this container. To ask f
 `passwd` in the container, delete `/etc/systemd/system/container-getty@1.service.d/telegarr.conf`, and
 restart the container.
 
+## The service
+
+Telegarr runs as its own user, `telegarr`, without any root rights, and can't change system folders. Every Python
+package is checked against a known fingerprint before it's installed, and GitHub looks for known security problems in
+them every week.
+
 ## Network
 
 Telegarr opens no other ports. It talks only to Telegram, and to the Radarr, Sonarr and alert addresses you
