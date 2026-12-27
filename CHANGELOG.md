@@ -2,6 +2,11 @@
 
 Version format: MAJOR.MINOR.PATCH. Every update gets a new number.
 
+## 0.16.1 — 2026-12-27
+- **Fixed:** the empty folder of an imported video stayed until another video came in. Now it's removed right after
+  the import, and Telegarr also looks for leftovers every 10 minutes. As before, only folders it made itself, and only
+  when they're empty
+
 ## 0.16.0 — 2026-12-27
 - **An update that doesn't work is undone.** `update` checks that the new version keeps running and that the web UI
   comes back. If not, it puts back the version you had. Settings and downloads aren't touched

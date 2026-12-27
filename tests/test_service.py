@@ -299,12 +299,52 @@ def test_folders_it_made_are_remembered(world):
     forward(world, d, 11, "Known 2024.mkv")
     assert d.state.d["folders"] == []
     os.utime(base / "Known 2024", (0, 0))
-    forward(world, d, 12, "Adventures 2026.mkv")
-    assert d.state.d["folders"] == ["Adventures 2026"] and (base / "Adventures 2026").is_dir()
-    os.utime(base / "Adventures 2026", (0, 0))
-    asyncio.run(d.clean_up())                                          # as after every video
+    forward(world, d, 12, "Adventures 2026.mkv")                       # imported: its folder is gone at once
     assert not (base / "Adventures 2026").exists() and (base / "Known 2024").is_dir()
-    assert "Adventures 2026" not in d.state.d["folders"]
+    assert d.state.d["folders"] == []
+
+
+def left_behind(d, base, name):
+    (base / name).mkdir()
+    os.utime(base / name, (0, 0))
+    d.state.d["folders"].append(name)
+
+
+def test_empty_folders_go_without_a_new_video(world, monkeypatch):
+    d, base = world.drop(), Path(world.root / "movies")
+    left_behind(d, base, "Left 2020")
+    (base / "Other").mkdir()
+    os.utime(base / "Other", (0, 0))
+    seen = []
+
+    async def nap(seconds):
+        seen.append(seconds)
+        if len(seen) > 1:
+            raise asyncio.CancelledError
+    monkeypatch.setattr("telegarr.service.asyncio.sleep", nap)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(d.watcher())
+    assert seen[0] == 600 and not (base / "Left 2020").exists() and (base / "Other").is_dir()
+    assert d.state.d["folders"] == []
+
+
+def test_a_video_that_begins_meanwhile_keeps_its_place(world, monkeypatch):
+    d = world.drop()
+    d.state.d["folders"] = ["Known 2024"]                              # noted, but its folder isn't made yet
+    d.active = NS(stem="Known 2024")
+    asyncio.run(d.tidy_idle())
+    assert d.state.d["folders"] == ["Known 2024"]
+    asyncio.run(d.tidy_up(d.state.d["folders"]))                       # it began while we were looking
+    assert d.state.d["folders"] == ["Known 2024"]
+
+
+def test_a_folder_with_something_else_in_it_stays(world):
+    d, base = world.drop(), Path(world.root / "movies")
+    d.state.d["folders"] = ["Known 2024"]
+    (base / "Known 2024").mkdir()
+    (base / "Known 2024/notes.txt").write_text("x")
+    forward(world, d, 11, "Known 2024.mkv")
+    assert (base / "Known 2024/notes.txt").exists() and d.state.d["folders"] == ["Known 2024"]
 
 
 def test_setup_refuses_unmounted_parent(tmp_path):
