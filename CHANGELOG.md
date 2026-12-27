@@ -2,6 +2,10 @@
 
 Version format: MAJOR.MINOR.PATCH. Every update gets a new number.
 
+## 0.15.1 — 2026-12-26
+- **Shorter hints on the buttons:** one to three words, such as Keep mine, Replace or Check daily. Screen readers still
+  get the full wording
+
 ## 0.15.0 — 2026-12-26
 - **Choose how many videos History keeps:** any number up to 5,000, with the pencil next to All,
   Movies and Episodes. It stays at 500 until you change it, and the totals always count everything

@@ -39,7 +39,7 @@ restart the container.
 
 Telegarr opens no other ports. It talks only to Telegram, and to the Radarr, Sonarr and alert addresses you
 enter. For titles that aren't in your library yet, it fetches posters from TMDB and TheTVDB. Your browser
-only talks to Telegarr. It contacts GitHub when you press **Check for updates** or run `update`, which also gets Python
+only talks to Telegarr. It contacts GitHub when you press **Check updates** or run `update`, which also gets Python
 packages from PyPI.
 
 ## Reporting a problem
