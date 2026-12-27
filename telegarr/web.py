@@ -20,7 +20,7 @@ from .importing import NotReady, add_title, choices, episodes_after_adding, look
 from .matching import parse, pick_episodes, search
 from .logs import LEVELS
 from .posters import Posters, image_type
-from .service import Refused, State, make_apps
+from .service import HISTORY, SIZES, Refused, State, make_apps
 from .signin import SignIn, SignInError, choose, open_socket, save_channel
 from .storage import prepare_folder, storage_ready
 from .telegram import own_channels
@@ -112,7 +112,7 @@ class UI:
                 web.get("/api/telegram/channels", self.telegram_channels),
                 web.post("/api/telegram/channel", self.telegram_channel),
                 web.post("/api/cancel", self.cancel), web.post("/api/retry", self.retry),
-                web.post("/api/again", self.again),
+                web.post("/api/again", self.again), web.post("/api/keep", self.keep),
                 web.post("/api/dismiss", self.dismiss), web.post("/api/pick", self.pick),
                 web.get("/api/library", self.library), web.get("/api/episodes", self.episodes),
                 web.get("/api/lookup", self.lookup), web.get("/api/poster", self.poster), web.get("/api/choices", self.choices), web.get("/api/recycles", self.recycles),
@@ -185,13 +185,17 @@ class UI:
     async def state(self, request):
         self.look()
         view = self.running.view() if self.running else {
-            "active": None, "queue": [], "attention": [], "history": [], "totals": {"radarr": 0, "sonarr": 0, "bytes": 0, "since": None}, "held": None, "hours": None}
-        answer = web.json_response({**view, "apps": [{"id": a.id, "name": a.name, "kind": a.kind, "ok": self.there.get(a.id)}
+            "active": None, "queue": [], "attention": [], "history": [], "keep": HISTORY, "totals": {"radarr": 0, "sonarr": 0, "bytes": 0, "since": None}, "held": None, "hours": None}
+        h = view["history"]                  # long, and it seldom changes: only sent when the page doesn't have it yet
+        view["history_id"] = f"{len(h)}/{h[0]['at']}/{h[-1]['at']}" if h else "0"
+        if request.query.get("have") == view["history_id"]:
+            del view["history"]
+        answer = web.json_response({**view, "sizes": SIZES, "apps": [{"id": a.id, "name": a.name, "kind": a.kind, "ok": self.there.get(a.id)}
                                                    for a in self.apps],
                                   "channel": self.cfg.get("channel") or "", "version": __version__,
                                   "problem": self.problem,
                                   "connected": bool(self.running) and self.running.client.is_connected()})
-        answer.enable_compression()          # the page asks every 2 seconds, and a full history is long
+        answer.enable_compression()          # the page asks every 2 seconds
         return answer
 
     async def cancel(self, request):
@@ -207,6 +211,9 @@ class UI:
         b = await body(request)
         await self.drop.redownload(b.get("at"), b.get("title"))
         return web.json_response({"ok": True})
+
+    async def keep(self, request):
+        return web.json_response({"removed": self.drop.keep((await body(request))["count"])})
 
     async def dismiss(self, request):
         b, gone = await body(request), 0

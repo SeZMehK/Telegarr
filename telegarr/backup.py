@@ -6,6 +6,7 @@ from . import __version__, notify
 from .arr import KINDS
 from .config import app_list
 from .logs import LEVELS
+from .service import SIZES
 
 KEEP = ("min_free_gb", "hours", "log_level", "link", "presets", "connect")
 TIME = re.compile(r"([01]\d|2[0-3]):[0-5]\d")
@@ -19,7 +20,7 @@ class Broken(Exception):
 def make(cfg, state):
     return {"telegarr": __version__, "made": time.time(),
             "settings": {**{k: cfg[k] for k in KEEP if k in cfg}, "apps": app_list(cfg)},
-            "names": state["names"], "history": state["history"], "totals": state["totals"]}
+            "names": state["names"], "history": state["history"], "keep": state["keep"], "totals": state["totals"]}
 
 
 def need(ok, what):
@@ -121,7 +122,8 @@ def read(data):
     t = items(data.get("totals") or {}, "totals", dict)
     totals = {k: int(whole(t.get(k, 0), "totals")) for k in ("radarr", "sonarr", "bytes")}
     totals["since"] = whole(t["since"], "totals") if t.get("since") else None
-    return {"settings": new, "apps": apps, "names": names, "history": history, "totals": totals}
+    keep = next((n for n in SIZES if n == data.get("keep")), None)       # not in backups from before 0.15.0
+    return {"settings": new, "apps": apps, "names": names, "history": history, "keep": keep, "totals": totals}
 
 
 def merge(state, new):
@@ -130,6 +132,7 @@ def merge(state, new):
     seen = {(x["title"], x["at"]) for x in state["history"]}
     state["history"] = sorted(state["history"] + [x for x in new["history"] if (x["title"], x["at"]) not in seen],
                               key=lambda x: -x["at"])
+    state["keep"] = new.get("keep") or state["keep"]
     mine, theirs = state["totals"], new["totals"]
     more = theirs["radarr"] + theirs["sonarr"] > mine["radarr"] + mine["sonarr"]
     state["totals"] = dict(theirs if more else mine)

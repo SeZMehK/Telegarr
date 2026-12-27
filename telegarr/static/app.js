@@ -143,9 +143,9 @@ const kindOf = (name, id) => (state?.apps.find((a) => a.id === id) || state?.app
 const pill = (name, kind) => h("span", {class: "pill " + kind}, h("span", {class: "dot"}), h("span", {}, name));
 
 // Asks in words before something can't be undone. The buttons under it have no words either
-function sure(text, name, yes, run, no = "Cancel") {
+function sure(text, name, yes, run, no = "Cancel", away) {
   const box = h("div", {class: "panel alert", role: "alert"}, h("strong", {}, text), h("div", {class: "acts"},
-    ib(name, yes, {onclick: (e) => { e.currentTarget.disabled = true; run(); }}, "red"), ib("close", no, {onclick: () => box.remove()})));
+    ib(name, yes, {onclick: (e) => { e.currentTarget.disabled = true; run(); }}, "red"), ib("close", no, {onclick: () => { box.remove(); away?.(); }})));
   return box;
 }
 
@@ -241,17 +241,24 @@ function draw() {
   document.getElementById("watch").textContent = PARTS[page] ? "" : state.connected ? `Watching “${state.channel}”` : state.problem ? "Not signed in" : "Not connected to Telegram";
   if (page !== "activity" || !state.active?.poster) document.getElementById("glow").replaceChildren();
   if (tip.of && !tip.of.isConnected) tip.hide();
+  if (page !== "history") sizing = fewer = null;
   if (!(page in views)) return;
   const a = state.active;
-  const now = JSON.stringify([page, filter, page === "history" ? state.history : [state.attention, state.apps.map((x) => [x.id, x.name, x.kind])],
+  const now = JSON.stringify([page, filter, page === "history" ? [state.history, state.keep] : [state.attention, state.apps.map((x) => [x.id, x.name, x.kind])],
                               page === "activity" && [a && [a.id, a.stage, a.label, a.poster], state.queue, state.problem, state.held, state.hours]]);
   if (now !== shown) { shown = now; views[page](); }
   if (page === "activity" && a) moving(a);
 }
 
 let restarting = 0;     // until when not reaching Telegarr is expected
+// The history can be long, so Telegarr only sends it when it has changed
+async function look() {
+  const old = state, now = await api("state" + (old ? "?have=" + encodeURIComponent(old.history_id) : ""));
+  return {...now, history: now.history || old.history};
+}
+
 async function refresh() {
-  try { state = await api("state"); }
+  try { state = await look(); }
   catch (e) { if (e.message !== "signed out" && Date.now() > restarting) tell(e.message, true); return; }
   if (note && note.text.startsWith("Can't reach")) { note = null; drawNote(); }
   draw();
@@ -340,6 +347,20 @@ function active(a, cancel, hold) {
 // ---------------------------------------------------------------- history
 
 let wanted = "", unrolled = null;          // what is typed in the search box, and the row that shows its file name
+let sizing = null, fewer = null;           // is the choice of how many to keep open, and a smaller number to confirm
+
+function howMany() {
+  const again = () => { shown = ""; draw(); }, have = state.history.length, n = (x) => x.toLocaleString();
+  const save = (count) => act(async () => { await api("keep", {count}); sizing = fewer = null; shown = ""; }, `History keeps the last ${n(count)} videos now.`);
+  return h("div", {class: "panel keep"}, h("h2", {}, "How many videos to keep"),
+    h("div", {class: "acts", role: "group", "aria-label": "How many videos to keep"}, state.sizes.map((x) =>
+      h("button", {type: "button", class: "tag", "aria-pressed": String(x === state.keep), onclick: () => {
+        if (x < have) { fewer = x; again(); } else save(x);
+      }}, n(x)))),
+    fewer && sure(`Remove the oldest ${n(have - fewer)} from History? Your movies and episodes stay where they are.`, "trash", `Yes, keep only the last ${n(fewer)}`,
+      () => save(fewer), "Cancel", () => { fewer = null; }),
+    h("p", {class: "soft"}, `${n(have)} listed now. When the list is full, the oldest drops off. The totals still count every import.`));
+}
 
 function history() {
   const words = wanted.toLowerCase().split(/\s+/).filter(Boolean), typing = document.activeElement?.id === "find";
@@ -364,11 +385,13 @@ function history() {
       t.bytes > 0 && size(t.bytes) + (t.since ? " since " + new Date(t.since * 1000).toLocaleDateString([], {month: "short", day: "numeric", ...(new Date(t.since * 1000).getFullYear() !== new Date().getFullYear() && {year: "numeric"})}) : "")]
       .filter(Boolean).join("  ·  ")),
     h("div", {class: "find"}, state.history.length > 0 && h("div", {class: "search"}, icon("search", 18), search),
-      h("div", {class: "tabs", role: "group", "aria-label": "Show"}, ["All", "Movies", "Episodes"].map((f) =>
-        h("button", {type: "button", "aria-pressed": String(filter === f), onclick: () => { filter = f; draw(); }}, f)))),
+      h("div", {class: "sorts"}, h("div", {class: "tabs", role: "group", "aria-label": "Show"}, ["All", "Movies", "Episodes"].map((f) =>
+        h("button", {type: "button", "aria-pressed": String(filter === f), onclick: () => { filter = f; draw(); }}, f))),
+        ib("pencil", "Choose how many videos to keep", {"aria-expanded": String(!!sizing), onclick: () => { sizing = !sizing; fewer = null; shown = ""; draw(); }}))),
+    sizing && howMany(),
     list.length ? [...days].map(([d, xs]) => h("section", {class: "day"}, h("h2", {}, d), xs.map(row)))
       : h("p", {class: "empty"}, state.history.length ? "Nothing matches." : "Nothing here yet. Videos you import, cancel or dismiss are listed here."),
-    state.history.length >= 500 && h("p", {class: "soft"}, "The last 500 videos are listed. The totals count every import."));
+    state.history.length >= state.keep && h("p", {class: "soft"}, `The last ${state.keep.toLocaleString()} videos are listed. The totals count every import.`));
   if (typing) { search.focus(); search.setSelectionRange(wanted.length, wanted.length); }
 }
 
@@ -1160,7 +1183,7 @@ async function files() {
 // ---------------------------------------------------------------- start
 
 async function start() {
-  try { state = await api("state"); }
+  try { state = await look(); }
   catch (e) { if (e.message !== "signed out") login(e.message); return; }
   menuShown = "";
   frame(); open(location.hash.slice(1));

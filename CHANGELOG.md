@@ -2,6 +2,11 @@
 
 Version format: MAJOR.MINOR.PATCH. Every update gets a new number.
 
+## 0.15.0 — 2026-12-26
+- **Choose how many videos History keeps:** 100, 250, 500, 1,000 or 2,000, with the pencil next to
+  All, Movies and Episodes. It stays at 500 until you change it, and the totals always count everything
+- The web UI only fetches the history when it has changed
+
 ## 0.14.4 — 2026-12-26
 - **Fixed:** the clean-up after an import removed every empty folder inside the download folder, also ones that
   Telegarr didn't make. Now it only removes its own. Files were never affected

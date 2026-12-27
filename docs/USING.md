@@ -12,7 +12,7 @@
 |---|---|
 | **Activity** | What's downloading, and the queue. Pause, cancel, or move a video to the top |
 | **Attention** | Videos that need a decision from you |
-| **History** | What you imported, cancelled or dismissed, with a search box and totals. Download any of it again: on a phone, tap the row first |
+| **History** | What you imported, cancelled or dismissed, with a search box and totals. Download any of it again: on a phone, tap the row first. The pencil sets how many videos to keep, from 100 to 2,000 |
 | **Settings** | Apps, Downloads (free space and hours), Titles (presets and remembered names), Telegram, Connect (alerts), General (theme, log level and backup) |
 | **System** | Whether everything is connected, events, and log files to download |
 
