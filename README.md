@@ -1,8 +1,8 @@
 # <img src="telegarr/static/logo.svg" alt="" width="40" height="40" align="absmiddle"> Telegarr
 
 <picture>
-<source media="(prefers-color-scheme: light)" srcset="docs/banner-light.jpg">
-<img src="docs/banner-dark.jpg" alt="Telegarr: videos in a box marked Telegram, with arrows to Radarr and Sonarr">
+<source media="(prefers-color-scheme: light)" srcset="docs/banner-light.gif">
+<img src="docs/banner-dark.gif" alt="Telegarr: videos in a box marked Telegram download one at a time, then follow an arrow to Radarr or Sonarr">
 </picture>
 
 **Found a movie or episode on Telegram? Forward it to your own private channel.** Telegarr downloads it, works out
