@@ -18,7 +18,7 @@ from .auth import SESSION_DAYS, Sessions, check_password, same_username
 from .config import CONFIG, app_list, set_apps, write_private
 from .importing import NotReady, add_title, choices, episodes_after_adding, lookup
 from .matching import parse, pick_episodes, search
-from .logs import LEVELS
+from .logs import LEVELS, SIZES
 from .posters import Posters, image_type
 from .service import HISTORY, MOST, Refused, State, make_apps
 from .signin import SignIn, SignInError, choose, open_socket, save_channel
@@ -659,28 +659,32 @@ class UI:
         return web.json_response({"ok": True})
 
     async def log_files(self, request):
-        return web.json_response(self.logs.listing())
+        updates = "updates" in request.query
+        return web.json_response({"files": self.logs.listing(updates), "folder": str(self.logs.place(updates)[0])})
 
     async def log_file(self, request):
         name = request.match_info["name"]
-        data = await asyncio.to_thread(self.logs.read, name)
+        data = await asyncio.to_thread(self.logs.read, name, "updates" in request.query)
         if data is None:
             raise web.HTTPNotFound(reason="That log file is gone.")
         return web.Response(body=data, content_type="text/plain", charset="utf-8",
                             headers={"Content-Disposition": f'attachment; filename="{name}"'})
 
     async def delete_logs(self, request):
-        await asyncio.to_thread(self.logs.delete)
+        await asyncio.to_thread(self.logs.delete, (await body(request)).get("updates") is True)
         return web.json_response({"ok": True})
 
     async def general(self, request):
-        return web.json_response({"log_level": self.logs.level})
+        return web.json_response({"log_level": self.logs.level, "log_size": self.logs.size})
 
     async def save_general(self, request):
-        level = (await body(request))["log_level"]
+        b = await body(request)
+        level, size = b["log_level"], b.get("log_size", self.logs.size)
         if level not in LEVELS:
             raise ValueError("log_level")
-        self.store({**self.cfg, "log_level": level})
+        if type(size) is not int or size not in SIZES:
+            raise Refused(f"The log size is a whole number from {SIZES[0]} to {SIZES[-1]} MB.")
+        self.store({**self.cfg, "log_level": level, "log_size": size})
         self.logs.set_level()
         return web.json_response({"ok": True})
 

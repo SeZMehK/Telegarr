@@ -2,6 +2,16 @@
 
 Version format: MAJOR.MINOR.PATCH. Every update gets a new number.
 
+## 0.17.0 — 2026-12-27
+Logs work more like Sonarr's:
+- **Update logs:** every install and update has its own file, under System > Log files > Updates. If an update was
+  undone, the reason is in there
+- **Log size limit** under Settings > General, from 1 to 10 MB. The last 50 full files of each kind are kept
+- The log level is Debug now, unless you saved another one
+- Older files are called `telegarr.0.txt` instead of `telegarr.txt.1`, so every phone and computer opens them. The ones
+  you have are renamed
+- Events go after 7 days. They used to stay until there were 2,000
+
 ## 0.16.1 — 2026-12-27
 - **Fixed:** the empty folder of an imported video stayed until another video came in. Now it's removed right after
   the import, and Telegarr also looks for leftovers every 10 minutes. As before, only folders it made itself, and only

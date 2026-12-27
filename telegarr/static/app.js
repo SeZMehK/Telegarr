@@ -1113,11 +1113,12 @@ async function general() {
   const got = await load("settings/general", "general");
   if (!got) return;
   const [s] = got, [level, levelL] = select("Log level", [["info", "Info"], ["debug", "Debug"], ["trace", "Trace"]], s.log_level);
-  body(themes(), h("section", {class: "panel"}, h("h2", {}, "Logging"), h("div", {class: "grid"}, levelL),
-    h("p", {class: "soft"}, "Debug adds every request to Radarr and Sonarr. Trace adds what they answer, and fills up quickly: only turn it on while you look for a problem. You find the files under System > Log files."),
+  const [size, sizeL] = field("Log size limit, in MB", s.log_size, {type: "number", inputmode: "numeric", min: "1", max: "10", step: "1"});
+  body(themes(), h("section", {class: "panel"}, h("h2", {}, "Logging"), h("div", {class: "grid"}, levelL, sizeL),
+    h("p", {class: "soft"}, "Debug adds every request to Radarr and Sonarr. Trace adds what they answer, and fills up quickly: only turn it on while you look for a problem. A file that reaches the size limit gets a number, and a new one begins. The last 50 of each kind are kept."),
     h("div", {class: "acts"}, ib("save", "Save", {onclick: async (e) => {
       const b = e.currentTarget; b.disabled = true;
-      if (await post(() => api("general", {log_level: level.value}))) tell("Saved.");
+      if (await post(() => api("general", {log_level: level.value, log_size: Number(size.value)}))) tell("Saved.");
       b.disabled = false;
     }}, "main"))),
     backups(),
@@ -1128,6 +1129,7 @@ async function general() {
 // ---------------------------------------------------------------- system
 
 let level = "";      // the lowest level to show under Events
+let updates = false; // which files to show under Log files
 
 async function status() {
   const got = await load("system/status", "system");
@@ -1179,16 +1181,18 @@ async function events() {
 }
 
 async function files() {
-  const got = await load("system/files", "logs");
+  const got = await load("system/files", updates ? "logs?updates" : "logs");
   if (!got) return;
-  const [list] = got, question = h("div", {});
-  body(h("div", {class: "row"}, h("p", {class: "soft"}, "For more detail, set the log level to Debug or Trace under Settings > General."),
-      h("div", {class: "acts"}, ib("again", "Refresh", {onclick: files}), list.length > 0 && ib("trash", ["Delete all", "Delete all log files"], {onclick: () =>
-        question.replaceChildren(sure("Delete every log file?", "trash", ["Delete all", "Yes, delete them all"], () => act(async () => { await api("logs/delete", {}); await files(); }, "Log files deleted.")))}, "red"))), question,
+  const [{files: list, folder}] = got, mine = updates, question = h("div", {});
+  body(h("div", {class: "row"}, h("div", {class: "tabs", role: "group", "aria-label": "Files"}, [[false, "Telegarr"], [true, "Updates"]].map(([id, label]) =>
+      h("button", {type: "button", "aria-pressed": String(mine === id), onclick: () => { updates = id; files(); }}, label))),
+      h("div", {class: "acts"}, ib("again", "Refresh", {onclick: files}), list.length > 0 && ib("trash", ["Delete all", mine ? "Delete all update logs" : "Delete all log files"], {onclick: () =>
+        question.replaceChildren(sure(mine ? "Delete every update log?" : "Delete every log file?", "trash", ["Delete all", "Yes, delete them all"], () => act(async () => { await api("logs/delete", {updates: mine}); await files(); }, "Log files deleted.")))}, "red"))), question,
     list.length ? h("div", {class: "lines"}, list.map((f) => h("div", {class: "line plainly"}, h("div", {class: "words"}, h("strong", {}, f.name),
       h("div", {class: "soft"}, `${when(f.at)}  ·  ${f.size < 2 ** 20 ? `${Math.ceil(f.size / 1024)} KB` : (f.size / 2 ** 20).toFixed(1) + " MB"}`)),
-      h("a", {class: "ib plain", href: "/api/logs/" + f.name, download: f.name, "aria-label": "Download " + f.name, "data-tip": "Download"}, icon("download")))))
-      : h("p", {class: "empty"}, "No log files yet."),
+      h("a", {class: "ib plain", href: "/api/logs/" + f.name + (mine ? "?updates" : ""), download: f.name, "aria-label": "Download " + f.name, "data-tip": "Download"}, icon("download")))))
+      : h("p", {class: "empty"}, mine ? "No updates yet." : "No log files yet."),
+    h("p", {class: "soft"}, "They're in ", h("code", {}, folder), ". ", mine ? "Each install or update has its own file, and the last 20 are kept." : "The log level is Debug unless you change it under Settings > General."),
     h("p", {class: "soft"}, "Keys, passwords and webhook addresses are left out. File names, folders and addresses on your network are in there, so look before you share one."));
 }
 

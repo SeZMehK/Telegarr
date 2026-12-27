@@ -1,5 +1,7 @@
 """Events and log files."""
 import logging
+import os
+from datetime import datetime, timedelta
 
 import pytest
 from webui import H
@@ -42,7 +44,8 @@ def test_the_same_line_as_the_other_apps(start):
 
 
 def test_levels(start):
-    logs = start()
+    assert start().level == "debug"                                  # as in Sonarr, unless somebody chose another
+    logs = start(log_level="info")
     log.info("one")
     log.debug("two")
     assert not text(logs, "telegarr.debug.txt") and "two" not in text(logs)
@@ -83,7 +86,7 @@ def test_a_file_name_cannot_fake_an_entry(start):
 
 
 def test_events_come_back_after_a_restart(start, monkeypatch):
-    monkeypatch.setattr(logs_module, "SIZE", 500)                    # so the files start over a few times
+    monkeypatch.setattr(logs_module, "MB", 500)                    # so the files start over a few times
     logs = start()
     for i in range(30):
         log.info("event %d", i)
@@ -98,6 +101,59 @@ def test_events_come_back_after_a_restart(start, monkeypatch):
     assert after == before and before[0][0] == "broken" and "ValueError: why" in before[0][1]
     logs.clear()
     assert start().page()[0] == [] and text(logs)                    # cleared for good, the files stay
+
+
+def test_older_files_are_numbered_before_txt(start, monkeypatch, tmp_path):
+    (tmp_path / "logs").mkdir()
+    for old, new in (("telegarr.txt.1", 0), ("telegarr.txt.3", 2), ("telegarr.debug.txt.1", 0)):
+        (tmp_path / "logs" / old).write_text(f"{datetime.now():%Y-%m-%d} 00:00:00.0|Info|Web|{old}\n")
+    logs = start()                                                   # up to 0.16 the number came last
+    assert sorted(f["name"] for f in logs.listing()) == ["telegarr.0.txt", "telegarr.2.txt", "telegarr.debug.0.txt"]
+    assert [e["text"] for e in logs.page()[0]] == ["telegarr.txt.1", "telegarr.txt.3"]
+    monkeypatch.setattr(logs_module, "MB", 500)
+    logs.set_level()
+    for i in range(40):
+        log.info("event %d", i)
+    names = [f["name"] for f in logs.listing()]
+    assert {"telegarr.txt", "telegarr.0.txt", "telegarr.1.txt"} <= set(names) and not list(logs.folder.glob("*.txt.*"))
+    assert "event 0" not in text(logs, "telegarr.0.txt") and "event 39" in text(logs) + text(logs, "telegarr.0.txt")
+    assert logs.read("telegarr.0.txt") and logs.read("telegarr.txt.1") is None
+
+
+def test_size_limit(start):
+    assert [h.maxBytes for h in start().files] == [1024**2] * 3
+    logs = start(log_size=4)
+    assert [h.maxBytes for h in logs.files] == [4 * 1024**2] * 3
+    logs.cfg["log_size"] = 11
+    logs.set_level()
+    assert [h.maxBytes for h in logs.files] == [1024**2] * 3
+
+
+def test_events_go_after_a_week(start, tmp_path):
+    (tmp_path / "logs").mkdir()
+    lines = [f"{datetime.now() - timedelta(days=d):%Y-%m-%d} 23:00:00.0|Info|Web|{d} days ago" for d in (9, 8, 7, 1)]
+    (tmp_path / "logs/telegarr.txt").write_text("\n".join(lines) + "\n")
+    logs = start()
+    assert [e["text"] for e in logs.page()[0]] == ["1 days ago", "7 days ago"]
+    logs.events.list[0]["at"] = "2020-01-01 00:00:00.0"              # it got older while Telegarr ran
+    assert [e["text"] for e in logs.page()[0]] == ["1 days ago"] and "9 days ago" in text(logs)
+
+
+def test_update_logs(start, tmp_path):
+    logs = start()
+    assert logs.listing(True) == []
+    folder = tmp_path / "logs/update"
+    folder.mkdir()
+    (folder / "2026.12.27-14.34.05.txt").write_text(f"it said {KEY}")
+    (folder / "notes.txt").write_text("not ours")
+    os.symlink("/etc/hostname", folder / "2026.12.27-14.35.05.txt")
+    log.info("one")
+    assert [f["name"] for f in logs.listing(True)] == ["2026.12.27-14.34.05.txt"]
+    assert logs.read("2026.12.27-14.34.05.txt", True) == b"it said (removed)"
+    assert logs.read("2026.12.27-14.34.05.txt") is None and logs.read("telegarr.txt", True) is None
+    assert logs.read("notes.txt", True) is None and logs.read("2026.12.27-14.35.05.txt", True) is None
+    logs.delete(True)
+    assert logs.listing(True) == [] and (folder / "notes.txt").exists() and "one" in text(logs)
 
 
 def test_pages_and_filter(start):
@@ -125,27 +181,41 @@ def test_web(ui):
         try:
             log.warning("hello")
             r = await c.post("/api/general", json={"log_level": "debug"}, headers=H)
-            assert r.status == 200 and (await (await c.get("/api/general")).json()) == {"log_level": "debug"}
+            assert r.status == 200 and (await (await c.get("/api/general")).json()) == {"log_level": "debug", "log_size": 1}
+            for size, status in ((5, 200), (0, 400), (11, 400), ("5", 400), (True, 400), (2.5, 400)):
+                r = await c.post("/api/general", json={"log_level": "debug", "log_size": size}, headers=H)
+                assert r.status == status, size
+            assert (await (await c.get("/api/general")).json())["log_size"] == 5
             assert (await c.post("/api/general", json={"log_level": "all"}, headers=H)).status == 400
             await c.get("/api/library?app=radarr&q=known")
             found = await (await c.get("/api/events?level=Warn")).json()
             assert found["events"][-1]["text"] == "hello" and found["more"] is False
-            names = {f["name"] for f in await (await c.get("/api/logs")).json()}
+            names = {f["name"] for f in (await (await c.get("/api/logs")).json())["files"]}
             assert names == {"telegarr.txt", "telegarr.debug.txt"}
             r = await c.get("/api/logs/telegarr.debug.txt")
             assert "attachment" in r.headers["Content-Disposition"] and r.content_type == "text/plain"
             assert "Radarr: [GET] /api/v3/movie: 200.OK (" in await r.text()
             (ui.logs.folder / "other.txt").write_text("no")
-            (ui.logs.folder / "telegarr.txt.9").symlink_to(web_config(ui))
-            for wrong in ("other.txt", "..%2Fconfig.json", ".cleared", "telegarr.txt.9"):
+            (ui.logs.folder / "telegarr.9.txt").symlink_to(web_config(ui))
+            for wrong in ("other.txt", "..%2Fconfig.json", ".cleared", "telegarr.9.txt"):
                 assert (await c.get("/api/logs/" + wrong)).status == 404, wrong
             assert (await c.post("/api/logs/delete", json={}, headers=H)).status == 200
-            left = await (await c.get("/api/logs")).json()
+            left = (await (await c.get("/api/logs")).json())["files"]
             assert "hello" not in text(ui.logs) and "Log files deleted" in text(ui.logs) and len(left) <= 2
             assert (await c.post("/api/events/clear", json={}, headers=H)).status == 200
             assert (await (await c.get("/api/events")).json())["events"] == []
+            (ui.logs.folder / "update").mkdir()
+            (ui.logs.folder / "update/2026.12.27-14.34.05.txt").write_text("installed")
+            found = await (await c.get("/api/logs?updates")).json()
+            assert [f["name"] for f in found["files"]] == ["2026.12.27-14.34.05.txt"] and found["folder"].endswith("/logs/update")
+            assert await (await c.get("/api/logs/2026.12.27-14.34.05.txt?updates")).text() == "installed"
+            for wrong in ("telegarr.txt", "..%2Ftelegarr.txt"):
+                assert (await c.get(f"/api/logs/{wrong}?updates")).status == 404, wrong
+            assert (await c.post("/api/logs/delete", json={"updates": True}, headers=H)).status == 200
+            assert not list((ui.logs.folder / "update").iterdir()) and text(ui.logs)
             c.session.cookie_jar.clear()
-            assert (await c.get("/api/logs/telegarr.txt")).status == 401
+            for page in ("logs/telegarr.txt", "logs?updates", "logs/2026.12.27-14.34.05.txt?updates"):
+                assert (await c.get("/api/" + page)).status == 401, page
         finally:
             ui.logs.stop()
             log.setLevel("INFO")
